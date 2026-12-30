@@ -14,6 +14,13 @@ import {
   neutralEdits,
   type ToolSettings,
 } from './data';
+import {
+  AI_CHECKING,
+  fetchAiStatus,
+  generateAiEdit,
+  type AiEditResult,
+  type AiStatus,
+} from './lib/ai';
 import { buildCssFilter, computeHistogram, loadImage, resultSource } from './lib/image';
 import type {
   Edits,
@@ -23,6 +30,7 @@ import type {
   ModalId,
   Photo,
   ToastMessage,
+  ToneSettings,
   ToolId,
 } from './types';
 
@@ -79,7 +87,7 @@ export default function App() {
   const [photos, setPhotos] = useState<Photo[]>(cloneSamples);
   const photosRef = useRef(photos);
   const [activeId, setActiveId] = useState('anya');
-  const [activeTool, setActiveTool] = useState<ToolId>('enhance');
+  const [activeTool, setActiveTool] = useState<ToolId>('edit');
   const [past, setPast] = useState<Photo[][]>([]);
   const [future, setFuture] = useState<Photo[][]>([]);
   const dragSnapshotRef = useRef<Photo[] | null>(null);
@@ -93,6 +101,8 @@ export default function App() {
   const [modal, setModal] = useState<ModalId>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const toastIdRef = useRef(0);
+  const [aiStatus, setAiStatus] = useState<AiStatus>(AI_CHECKING);
+  const [copiedTone, setCopiedTone] = useState<ToneSettings | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const importCounterRef = useRef(0);
@@ -253,6 +263,92 @@ export default function App() {
     pushToast('Restored frame hidden. The damaged print is back.', 'info');
   };
 
+  const handleCommitEdit = (patch: Partial<Edits>) => {
+    commitEdits(activePhoto.id, patch);
+  };
+
+  /* ---------- AI edit assistant ---------- */
+
+  const refreshAi = useCallback(async () => {
+    setAiStatus((current) => ({
+      ...current,
+      state: 'checking',
+      detail: 'Checking the AI service.',
+    }));
+    const status = await fetchAiStatus();
+    setAiStatus(status);
+  }, []);
+
+  useEffect(() => {
+    void refreshAi();
+  }, [refreshAi]);
+
+  const handleCopyEdits = () => {
+    const current = activePhoto.edits;
+    setCopiedTone({
+      exposure: current.exposure,
+      contrast: current.contrast,
+      warmth: current.warmth,
+      vibrance: current.vibrance,
+      sharpen: current.sharpen,
+    });
+    pushToast('Tone settings copied. Paste them onto any photo.', 'info');
+  };
+
+  const handlePasteEdits = () => {
+    if (!copiedTone) return;
+    commitEdits(activePhoto.id, { ...copiedTone, enhanced: true });
+    pushToast('Tone settings pasted onto this photo.', 'ok');
+  };
+
+  const handleAiEdit = async (prompt: string): Promise<AiEditResult> => {
+    const targetId = activePhoto.id;
+    const current: ToneSettings = {
+      exposure: activePhoto.edits.exposure,
+      contrast: activePhoto.edits.contrast,
+      warmth: activePhoto.edits.warmth,
+      vibrance: activePhoto.edits.vibrance,
+      sharpen: activePhoto.edits.sharpen,
+    };
+
+    let result: AiEditResult;
+    try {
+      result = await generateAiEdit({ prompt, current });
+    } catch {
+      result = {
+        ok: false,
+        code: 'unreachable',
+        error: 'The AI service could not be reached. Local editing still works.',
+      };
+    }
+
+    if (result.ok && result.adjustments) {
+      const latest = photosRef.current.find((photo) => photo.id === targetId);
+      if (latest) {
+        const suggestions = result.adjustments;
+        const changed = (
+          ['exposure', 'contrast', 'warmth', 'vibrance', 'sharpen'] as const
+        ).some((key) => suggestions[key] !== latest.edits[key]);
+        if (changed) {
+          commitEdits(targetId, { ...suggestions, enhanced: true });
+          pushToast(`AI edit applied${result.title ? `: ${result.title}` : ''}.`, 'ok');
+        } else {
+          pushToast('AI replied with no change to the current edit.', 'info');
+        }
+        return { ...result, applied: changed };
+      }
+    }
+
+    if (
+      result.code === 'unreachable' ||
+      result.code === 'not_configured' ||
+      result.code === 'provider_error'
+    ) {
+      void refreshAi();
+    }
+    return result;
+  };
+
   /* ---------- Imports ---------- */
 
   const handleFiles = async (files: File[]) => {
@@ -322,7 +418,7 @@ export default function App() {
   const finishJob = (kind: JobKind, photoId: string) => {
     if (kind === 'enhance') {
       commitEdits(photoId, { ...ENHANCE_PRESET, enhanced: true });
-      pushToast('Auto enhance applied on this PC. Cloud polish is a placeholder.', 'ok');
+      pushToast('Auto enhance applied on this PC.', 'ok');
       return;
     }
     if (kind === 'upscale') {
@@ -478,6 +574,17 @@ export default function App() {
   }
 
   const aiNote = noteFor(activeTool, activePhoto);
+  const aiConnected = aiStatus.state === 'connected';
+  const aiFooterText = aiConnected
+    ? `AI connected${aiStatus.model ? ` · ${aiStatus.model}` : ''}`
+    : aiStatus.state === 'checking'
+      ? 'Checking AI service'
+      : aiStatus.state === 'not-configured'
+        ? 'AI not configured'
+        : aiStatus.state === 'unreachable'
+          ? 'AI gateway offline'
+          : 'AI needs attention';
+  const aiFooterClass = aiConnected ? 'ok' : aiStatus.state === 'checking' ? '' : 'warn';
 
   return (
     <div className="app">
@@ -519,6 +626,13 @@ export default function App() {
           onReset={handleReset}
           onHideRestore={handleHideRestore}
           onRun={runJob}
+          aiStatus={aiStatus}
+          onAiEdit={handleAiEdit}
+          onRefreshAi={() => void refreshAi()}
+          onCommitEdit={handleCommitEdit}
+          onCopyEdits={handleCopyEdits}
+          onPasteEdits={handlePasteEdits}
+          canPaste={copiedTone !== null}
         />
       </div>
 
@@ -526,20 +640,20 @@ export default function App() {
         <div className="status-left">
           <span className="status-item ok">
             <span className="status-dot" aria-hidden="true" />
-            On-device preview
+            On-device editor
           </span>
           <span className="status-sep" aria-hidden="true" />
-          <span className="status-item warn">
+          <span className={`status-item ${aiFooterClass}`} title={aiStatus.detail}>
             <span className="status-dot" aria-hidden="true" />
-            Cloud models not connected
+            <span className="status-ai-text">{aiFooterText}</span>
           </span>
         </div>
         <div className="status-right">
           <span className="status-item">
-            <Cpu size={12} aria-hidden="true" /> Hybrid ready
+            <Cpu size={12} aria-hidden="true" /> Hybrid workspace
           </span>
           <span className="status-sep" aria-hidden="true" />
-          <span className="status-item">MIT licensed · v0.1</span>
+          <span className="status-item">MIT licensed · v0.2</span>
         </div>
       </footer>
 

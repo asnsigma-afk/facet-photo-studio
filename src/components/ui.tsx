@@ -114,9 +114,17 @@ export function Toggle({ label, description, checked, onChange }: ToggleProps) {
 
 /* ---------- Small building blocks ---------- */
 
-export function StatusPill({ tone, children }: { tone: 'local' | 'placeholder'; children: ReactNode }) {
+export function StatusPill({
+  tone,
+  children,
+}: {
+  tone: 'local' | 'placeholder' | 'ai';
+  children: ReactNode;
+}) {
   return (
-    <span className={`status-pill ${tone === 'placeholder' ? 'placeholder' : ''}`}>
+    <span
+      className={`status-pill ${tone === 'placeholder' ? 'placeholder' : tone === 'ai' ? 'ai' : ''}`}
+    >
       <span className="dot" aria-hidden="true" />
       {children}
     </span>

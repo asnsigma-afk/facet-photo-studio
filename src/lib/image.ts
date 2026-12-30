@@ -16,7 +16,8 @@ const clamp = (value: number, min: number, max: number) => Math.min(max, Math.ma
 export function buildCssFilter(edits: Edits): string {
   const exposure = 1 + (edits.exposure / 100) * 0.42;
   const contrast = 1 + (edits.contrast / 100) * 0.48;
-  const vibrance = 1 + (edits.vibrance / 100) * 0.65;
+  // Negative vibrance reaches true black and white at -100; positive vibrance is gentler.
+  const vibrance = Math.max(0, 1 + (edits.vibrance / 100) * (edits.vibrance >= 0 ? 0.65 : 1));
   const warmth = clamp(edits.warmth / 100, -1, 1);
   const sepia = Math.abs(warmth) * 0.2;
   const hue = warmth >= 0 ? -warmth * 5 : -warmth * 16;

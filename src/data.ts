@@ -7,7 +7,7 @@ import {
   Sparkles,
   type LucideIcon,
 } from 'lucide-react';
-import type { BackgroundPresetId, Edits, FaceSource, Photo, ToolId } from './types';
+import type { BackgroundPresetId, Edits, FaceSource, Photo, ToneSettings, ToolId } from './types';
 
 const asset = (file: string) => `${import.meta.env.BASE_URL}samples/${file}`;
 
@@ -90,6 +90,15 @@ export interface ToolDefinition {
 
 export const TOOLS: ToolDefinition[] = [
   {
+    id: 'edit',
+    label: 'Edit',
+    title: 'Shape the frame.',
+    blurb: 'Refine light and color by hand, try a saved look, or describe the change you want.',
+    icon: SlidersHorizontal,
+    status: 'local',
+    statusLabel: 'Local + AI',
+  },
+  {
     id: 'enhance',
     label: 'Enhance',
     title: 'Bring the frame to life.',
@@ -134,14 +143,58 @@ export const TOOLS: ToolDefinition[] = [
     status: 'placeholder',
     statusLabel: 'Model placeholder',
   },
+];
+
+export interface LookPreset {
+  id: string;
+  name: string;
+  note: string;
+  swatch: string;
+  edits: ToneSettings;
+}
+
+export const LOOK_PRESETS: LookPreset[] = [
   {
-    id: 'adjust',
-    label: 'Adjust',
-    title: 'Tune it by hand.',
-    blurb: 'Shape light, color, and crispness with a live, on-device preview.',
-    icon: SlidersHorizontal,
-    status: 'local',
-    statusLabel: 'Works offline',
+    id: 'natural',
+    name: 'Natural',
+    note: 'True to the capture',
+    swatch: 'linear-gradient(135deg, #6f7461 0%, #d8c7a8 55%, #5a4b3f 100%)',
+    edits: { exposure: 0, contrast: 0, warmth: 0, vibrance: 0, sharpen: 8 },
+  },
+  {
+    id: 'golden',
+    name: 'Golden hour',
+    note: 'Warm, open light',
+    swatch: 'linear-gradient(135deg, #8a542a 0%, #f2b35e 55%, #5e3a36 100%)',
+    edits: { exposure: 4, contrast: 8, warmth: 18, vibrance: 12, sharpen: 10 },
+  },
+  {
+    id: 'soft',
+    name: 'Soft portrait',
+    note: 'Gentle contrast, quiet color',
+    swatch: 'linear-gradient(135deg, #b99a8a 0%, #f0d3c0 55%, #78635e 100%)',
+    edits: { exposure: 5, contrast: -8, warmth: 7, vibrance: -4, sharpen: 0 },
+  },
+  {
+    id: 'moody',
+    name: 'Moody film',
+    note: 'Deep shadows, cool cast',
+    swatch: 'linear-gradient(135deg, #1d2a2f 0%, #53636a 55%, #2c2522 100%)',
+    edits: { exposure: -6, contrast: 18, warmth: -8, vibrance: -10, sharpen: 12 },
+  },
+  {
+    id: 'mono',
+    name: 'Clean mono',
+    note: 'Neutral black and white',
+    swatch: 'linear-gradient(135deg, #1c1c1c 0%, #c9c9c4 55%, #3a3a38 100%)',
+    edits: { exposure: 2, contrast: 14, warmth: 0, vibrance: -100, sharpen: 12 },
+  },
+  {
+    id: 'crisp',
+    name: 'Studio crisp',
+    note: 'Clean contrast and detail',
+    swatch: 'linear-gradient(135deg, #273a45 0%, #b8c8d2 55%, #4d5860 100%)',
+    edits: { exposure: 2, contrast: 10, warmth: -2, vibrance: 6, sharpen: 26 },
   },
 ];
 

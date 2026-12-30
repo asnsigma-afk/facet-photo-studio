@@ -27,7 +27,7 @@ export function ToolRail({ activeTool, onSelect }: ToolRailProps) {
         );
       })}
       <div className="rail-spacer" />
-      <span className="rail-version">v0.1</span>
+      <span className="rail-version">v0.2</span>
     </nav>
   );
 }

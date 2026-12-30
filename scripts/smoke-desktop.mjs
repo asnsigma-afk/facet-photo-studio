@@ -1,0 +1,77 @@
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { _electron as electron } from 'playwright-core';
+
+/**
+ * Desktop smoke test. Runs the packaged app and checks the first screen,
+ * the new Edit panel, and the AI tab. Uses no provider secrets.
+ */
+const executablePath = resolve(
+  process.env.FACET_SMOKE_EXE || 'release/win-unpacked/Facet.exe',
+);
+
+if (!existsSync(executablePath)) {
+  console.error(`Smoke test could not find the app: ${executablePath}`);
+  process.exit(1);
+}
+
+let app;
+try {
+  app = await electron.launch({ executablePath, args: [], timeout: 60000 });
+  const page = await app.firstWindow({ timeout: 45000 });
+  const pageErrors = [];
+  page.on('pageerror', (error) => pageErrors.push(String(error)));
+  page.on('console', (message) => {
+    if (message.type() === 'error') pageErrors.push(message.text());
+  });
+
+  await page.waitForSelector('.app', { timeout: 20000 });
+  await page.waitForSelector('.edit-panel', { timeout: 15000 });
+
+  const title = await page.title();
+  const railItems = await page.locator('.rail-item').count();
+  const looks = await page.locator('.look-tile').count();
+  const sliders = await page.locator('.edit-manual input[type="range"]').count();
+
+  if (railItems !== 6) throw new Error(`Expected 6 tool tabs, found ${railItems}.`);
+  if (looks !== 6) throw new Error(`Expected 6 look presets, found ${looks}.`);
+  if (sliders !== 5) throw new Error(`Expected 5 tone sliders, found ${sliders}.`);
+
+  // Apply a look and check the edit stack updates.
+  await page.locator('.look-tile', { hasText: 'Moody film' }).click();
+  await page.waitForSelector('.edit-chip');
+  const selectedLook = await page.locator('.look-tile.active').innerText();
+  if (!selectedLook.includes('Moody film')) throw new Error('Look preset did not apply.');
+
+  // Open the AI tab and check the prompt controls are present.
+  await page.locator('#edit-tab-ai').click();
+  await page.waitForSelector('#ai-edit-prompt');
+  const applyLabel = await page.locator('.ai-apply').innerText();
+  if (!applyLabel.includes('Apply with AI')) throw new Error('AI apply button is missing.');
+
+  // Switch to another tool and back, to catch broken panel wiring.
+  await page.locator('.rail-item', { hasText: 'Enhance' }).click();
+  await page.waitForSelector('.inspector');
+  await page.locator('.rail-item', { hasText: 'Edit' }).click();
+  await page.waitForSelector('.edit-panel');
+
+  if (pageErrors.length > 0) {
+    throw new Error(`Renderer errors: ${pageErrors.join(' | ')}`);
+  }
+
+  console.log(
+    JSON.stringify({
+      ok: true,
+      title,
+      railItems,
+      looks,
+      sliders,
+      executablePath,
+    }),
+  );
+} catch (error) {
+  console.error(error);
+  process.exitCode = 1;
+} finally {
+  if (app) await app.close().catch(() => {});
+}

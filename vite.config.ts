@@ -1,10 +1,124 @@
-import { defineConfig } from 'vite';
+import { createRequire } from 'node:module';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+
+const require = createRequire(import.meta.url);
+// Shared with the Electron main process. Reads provider settings from env only.
+const llm = require('./electron/llm.cjs');
+
+type Next = () => void;
+type Middleware = (req: IncomingMessage, res: ServerResponse, next: Next) => void;
+interface MiddlewareHost {
+  use: (route: string, handler: Middleware) => void;
+}
+
+function sendJson(res: ServerResponse, status: number, payload: unknown) {
+  res.statusCode = status;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+  res.end(JSON.stringify(payload));
+}
+
+function readJsonBody(req: IncomingMessage, limit = 16 * 1024): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > limit) {
+        reject(new Error('too_large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      try {
+        const parsed: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          reject(new Error('invalid'));
+          return;
+        }
+        resolve(parsed as Record<string, unknown>);
+      } catch {
+        reject(new Error('invalid'));
+      }
+    });
+    req.on('error', () => reject(new Error('invalid')));
+  });
+}
+
+const STATUS_BY_CODE: Record<string, number> = {
+  bad_request: 400,
+  not_configured: 503,
+  unreachable: 503,
+  provider_error: 502,
+  bad_response: 502,
+};
+
+function installAiRoutes(host: MiddlewareHost) {
+  host.use('/api/ai/status', (req, res) => {
+    if (req.method !== 'GET') {
+      sendJson(res, 405, { error: 'Method not allowed.' });
+      return;
+    }
+    llm
+      .getStatus()
+      .then((status: unknown) => sendJson(res, 200, status))
+      .catch(() => sendJson(res, 500, { state: 'error', detail: 'The AI status check failed.' }));
+  });
+
+  host.use('/api/ai/edit', (req, res) => {
+    if (req.method !== 'POST') {
+      sendJson(res, 405, { ok: false, code: 'bad_request', error: 'Method not allowed.' });
+      return;
+    }
+    void (async () => {
+      try {
+        const body = await readJsonBody(req);
+        const prompt = typeof body.prompt === 'string' ? body.prompt : '';
+        const current =
+          body.current && typeof body.current === 'object' && !Array.isArray(body.current)
+            ? body.current
+            : {};
+        const result = await llm.generateEdit({ prompt, current });
+        const status = result.ok ? 200 : STATUS_BY_CODE[String(result.code)] || 502;
+        sendJson(res, status, result);
+      } catch (error) {
+        const tooLarge = error instanceof Error && error.message === 'too_large';
+        sendJson(res, tooLarge ? 413 : 400, {
+          ok: false,
+          code: 'bad_request',
+          error: tooLarge
+            ? 'The request is too large.'
+            : 'The edit request could not be read. Send a JSON body with a prompt.',
+        });
+      }
+    })();
+  });
+}
+
+/**
+ * Keeps the LLM key on the Vite server. The browser only talks to same-origin
+ * /api/ai routes and never receives the key or the provider URL.
+ */
+function facetAiPlugin(): Plugin {
+  return {
+    name: 'facet-ai-bridge',
+    configureServer(server) {
+      installAiRoutes(server.middlewares as unknown as MiddlewareHost);
+    },
+    configurePreviewServer(server) {
+      installAiRoutes(server.middlewares as unknown as MiddlewareHost);
+    },
+  };
+}
 
 // Relative base so the built renderer also loads from the Electron file:// URL.
 export default defineConfig({
   base: './',
-  plugins: [react()],
+  plugins: [react(), facetAiPlugin()],
   server: {
     host: '0.0.0.0',
     port: 3000,

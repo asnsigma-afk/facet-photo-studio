@@ -1,6 +1,6 @@
 {
   "name": "facet-photo-studio",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Facet is a free, open-source hybrid AI photo editor for Windows 11.",
   "author": "Facet contributors",
@@ -13,7 +13,9 @@
     "preview": "vite preview --host 0.0.0.0 --port 3000",
     "desktop": "concurrently -k \"vite --host 127.0.0.1 --port 3000\" \"wait-on http://127.0.0.1:3000 && electron . --dev\"",
     "dist:win": "npm run build && electron-builder --win nsis --x64",
-    "typecheck": "tsc -b --pretty false"
+    "pack:win": "npm run build && electron-builder --win dir --x64",
+    "typecheck": "tsc -b --pretty false",
+    "smoke:desktop": "node scripts/smoke-desktop.mjs"
   },
   "build": {
     "appId": "studio.facet.photo",
@@ -56,12 +58,14 @@
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
     "concurrently": "^10.1.0",
     "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
+    "playwright-core": "^1.66.1",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
     "wait-on": "^9.5.1"

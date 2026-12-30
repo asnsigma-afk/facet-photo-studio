@@ -7,7 +7,6 @@ import {
   Maximize2,
   RotateCcw,
   ScanFace,
-  ShieldCheck,
   Sparkles,
   Upload,
 } from 'lucide-react';
@@ -18,16 +17,11 @@ import {
   type BackgroundPreset,
   type ToolSettings,
 } from '../data';
+import type { AiEditResult, AiStatus } from '../lib/ai';
 import type { Edits, FaceSource, HistogramData, Photo, ToolId } from '../types';
 import { resultSource, targetDimensions } from '../lib/image';
-import {
-  Callout,
-  Histogram,
-  RangeControl,
-  Section,
-  StatusPill,
-  Toggle,
-} from './ui';
+import { EditPanel } from './EditPanel';
+import { Callout, RangeControl, Section, StatusPill, Toggle } from './ui';
 
 interface InspectorProps {
   photo: Photo;
@@ -45,6 +39,13 @@ interface InspectorProps {
   onReset: () => void;
   onHideRestore: () => void;
   onRun: (tool: ToolId) => void;
+  aiStatus: AiStatus;
+  onAiEdit: (prompt: string) => Promise<AiEditResult>;
+  onRefreshAi: () => void;
+  onCommitEdit: (patch: Partial<Edits>) => void;
+  onCopyEdits: () => void;
+  onPasteEdits: () => void;
+  canPaste: boolean;
 }
 
 function firstName(name: string): string {
@@ -57,7 +58,7 @@ function InspectorHead({
   statusLabel,
 }: {
   tool: ToolId;
-  statusTone: 'local' | 'placeholder';
+  statusTone: 'local' | 'placeholder' | 'ai';
   statusLabel: string;
 }) {
   const index = TOOLS.findIndex((item) => item.id === tool);
@@ -100,8 +101,31 @@ export function Inspector({
   onReset,
   onHideRestore,
   onRun,
+  aiStatus,
+  onAiEdit,
+  onRefreshAi,
+  onCommitEdit,
+  onCopyEdits,
+  onPasteEdits,
+  canPaste,
 }: InspectorProps) {
   const definition = TOOLS.find((item) => item.id === tool) ?? TOOLS[0];
+  const editAiTone: 'local' | 'placeholder' | 'ai' =
+    aiStatus.state === 'connected'
+      ? 'ai'
+      : aiStatus.state === 'checking'
+        ? 'local'
+        : 'placeholder';
+  const editAiLabel =
+    aiStatus.state === 'connected'
+      ? 'AI connected'
+      : aiStatus.state === 'checking'
+        ? 'Local + AI'
+        : aiStatus.state === 'not-configured'
+          ? 'Local only'
+          : aiStatus.state === 'error'
+            ? 'AI needs attention'
+            : 'AI offline';
   const faceInputRef = useRef<HTMLInputElement>(null);
   const edits = photo.edits;
   const changed = Boolean(
@@ -562,61 +586,25 @@ export function Inspector({
           </>
         ) : null}
 
-        {tool === 'adjust' ? (
+        {tool === 'edit' ? (
           <>
-            <InspectorHead tool="adjust" statusTone="local" statusLabel="Works offline" />
-            <Histogram data={histogram} />
-
-            <Section title="Light" aside="Live preview">
-              {slider('Exposure', edits.exposure, (value) => onEdit({ exposure: value }), {
-                min: -100,
-                max: 100,
-                signed: true,
-              })}
-              {slider('Contrast', edits.contrast, (value) => onEdit({ contrast: value }), {
-                min: -100,
-                max: 100,
-                signed: true,
-              })}
-            </Section>
-
-            <Section title="Color" aside="Live preview">
-              {slider('Warmth', edits.warmth, (value) => onEdit({ warmth: value }), {
-                min: -100,
-                max: 100,
-                signed: true,
-              })}
-              {slider('Vibrance', edits.vibrance, (value) => onEdit({ vibrance: value }), {
-                min: -100,
-                max: 100,
-                signed: true,
-              })}
-            </Section>
-
-            <Section title="Detail" aside="Live preview">
-              {slider('Sharpness', edits.sharpen, (value) => onEdit({ sharpen: value }), {
-                min: 0,
-                max: 100,
-              })}
-            </Section>
-
-            <div className="action-row">
-              <button
-                type="button"
-                className="btn btn-ghost"
-                onClick={onReset}
-                disabled={!changed}
-              >
-                <RotateCcw size={14} aria-hidden="true" /> Reset
-              </button>
-              <button type="button" className="btn btn-primary" onClick={() => onRun('enhance')}>
-                <Sparkles size={14} aria-hidden="true" /> Auto enhance
-              </button>
-            </div>
-            <p className="action-hint">
-              <ShieldCheck size={12} aria-hidden="true" /> Your photo stays on this PC. Nothing is
-              uploaded.
-            </p>
+            <InspectorHead tool="edit" statusTone={editAiTone} statusLabel={editAiLabel} />
+            <EditPanel
+              photo={photo}
+              histogram={histogram}
+              aiStatus={aiStatus}
+              onAiEdit={onAiEdit}
+              onRefreshAi={onRefreshAi}
+              onEdit={onEdit}
+              onEditBegin={onEditBegin}
+              onEditEnd={onEditEnd}
+              onCommitEdit={onCommitEdit}
+              onReset={onReset}
+              onAutoEnhance={() => onRun('enhance')}
+              onCopyEdits={onCopyEdits}
+              onPasteEdits={onPasteEdits}
+              canPaste={canPaste}
+            />
           </>
         ) : null}
       </div>

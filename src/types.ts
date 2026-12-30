@@ -1,13 +1,16 @@
-export type ToolId = 'enhance' | 'face' | 'restore' | 'upscale' | 'background' | 'adjust';
+export type ToolId = 'edit' | 'enhance' | 'face' | 'restore' | 'upscale' | 'background';
 
 export type BackgroundPresetId = 'original' | 'sand' | 'olive' | 'clay' | 'dusk';
 
-export interface Edits {
+export interface ToneSettings {
   exposure: number;
   contrast: number;
   warmth: number;
   vibrance: number;
   sharpen: number;
+}
+
+export interface Edits extends ToneSettings {
   restored: boolean;
   enhanced: boolean;
   upscaled: boolean;

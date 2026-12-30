@@ -33,7 +33,7 @@ export function TopBar({
 
       <div className="project-meta">
         <span className="project-name">{projectName}</span>
-        <span className="project-sub">Local session · hybrid workspace</span>
+        <span className="project-sub">v2 workspace · on-device edits + AI assist</span>
       </div>
 
       <div className="topbar-spacer" />
