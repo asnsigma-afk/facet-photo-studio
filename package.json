@@ -1,0 +1,69 @@
+{
+  "name": "facet-photo-studio",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Facet is a free, open-source hybrid AI photo editor for Windows 11.",
+  "author": "Facet contributors",
+  "license": "MIT",
+  "main": "electron/main.cjs",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 3000",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview --host 0.0.0.0 --port 3000",
+    "desktop": "concurrently -k \"vite --host 127.0.0.1 --port 3000\" \"wait-on http://127.0.0.1:3000 && electron . --dev\"",
+    "dist:win": "npm run build && electron-builder --win nsis --x64",
+    "typecheck": "tsc -b --pretty false"
+  },
+  "build": {
+    "appId": "studio.facet.photo",
+    "productName": "Facet",
+    "asar": true,
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "build/icon.ico",
+      "build/icon.png",
+      "package.json"
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "Facet-${version}-Setup-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  },
+  "dependencies": {
+    "@fontsource-variable/jetbrains-mono": "^6.0.1",
+    "@fontsource-variable/manrope": "^6.0.0",
+    "@fontsource/instrument-serif": "^6.0.0",
+    "lucide-react": "^1.96.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "concurrently": "^10.1.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "wait-on": "^9.5.1"
+  }
+}

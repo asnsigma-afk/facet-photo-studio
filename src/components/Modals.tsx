@@ -1,0 +1,424 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Download, FolderOpen, Smartphone, Upload, X } from 'lucide-react';
+import type { ExportFormat, ExportResolution, Photo } from '../types';
+import { formatBytes, renderExport, targetDimensions } from '../lib/image';
+import { resultSource } from '../lib/image';
+import { RangeControl, Section, Toggle } from './ui';
+
+/* ---------- Shared modal shell ---------- */
+
+interface ModalProps {
+  label: string;
+  className?: string;
+  onClose: () => void;
+  children: ReactNode;
+}
+
+function Modal({ label, className = '', onClose, children }: ModalProps) {
+  const closeRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    closeRef.current?.focus();
+
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.body.style.overflow = previousOverflow;
+      previous?.focus?.();
+    };
+  }, [onClose]);
+
+  return (
+    <div
+      className="modal-backdrop"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div className={`modal ${className}`} role="dialog" aria-modal="true" aria-label={label}>
+        <button
+          ref={closeRef}
+          type="button"
+          className="btn btn-icon modal-close"
+          onClick={onClose}
+          aria-label="Close dialog"
+          title="Close (Esc)"
+        >
+          <X size={18} />
+        </button>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/* ---------- Phone import modal ---------- */
+
+function PseudoQr() {
+  const size = 21;
+  const modules: Array<{ x: number; y: number }> = [];
+
+  const finderValue = (x: number, y: number): boolean | null => {
+    let localX = x;
+    let localY = y;
+    if (x < 7 && y < 7) {
+      localX = x;
+      localY = y;
+    } else if (x >= size - 7 && y < 7) {
+      localX = x - (size - 7);
+      localY = y;
+    } else if (x < 7 && y >= size - 7) {
+      localX = x;
+      localY = y - (size - 7);
+    } else {
+      return null;
+    }
+    const edge = localX === 0 || localX === 6 || localY === 0 || localY === 6;
+    const core = localX >= 2 && localX <= 4 && localY >= 2 && localY <= 4;
+    return edge || core;
+  };
+
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const finder = finderValue(x, y);
+      if (finder !== null) {
+        if (finder) modules.push({ x, y });
+        continue;
+      }
+      const quietFinder =
+        (x < 8 && y < 8) ||
+        (x >= size - 8 && y < 8) ||
+        (x < 8 && y >= size - 8);
+      if (quietFinder) continue;
+      if ((x * 13 + y * 7 + x * y * 3 + 5) % 11 < 5) modules.push({ x, y });
+    }
+  }
+
+  return (
+    <svg
+      className="qr-svg"
+      viewBox="-1.5 -1.5 24 24"
+      shapeRendering="crispEdges"
+      role="img"
+      aria-label="Placeholder pairing code. It is not scannable."
+    >
+      <rect x="-1.5" y="-1.5" width="24" height="24" rx="1.6" fill="#F4EFE5" />
+      {modules.map((module) => (
+        <rect
+          key={`${module.x}-${module.y}`}
+          x={module.x}
+          y={module.y}
+          width="1"
+          height="1"
+          fill="#151611"
+        />
+      ))}
+    </svg>
+  );
+}
+
+interface PhoneModalProps {
+  photo: Photo;
+  onClose: () => void;
+  onPickLocal: () => void;
+}
+
+export function PhoneImportModal({ photo, onClose, onPickLocal }: PhoneModalProps) {
+  return (
+    <Modal label="Import from phone" className="phone-modal" onClose={onClose}>
+      <div className="modal-head">
+        <span className="modal-kicker">Phone import</span>
+        <h2 className="modal-title">Bring in a phone photo.</h2>
+        <p className="modal-blurb">
+          Send pictures from your phone gallery straight to this workspace. No cloud account is
+          needed.
+        </p>
+      </div>
+
+      <div className="phone-grid">
+        <div className="phone-visual" aria-hidden="true">
+          <div className="phone">
+            <div className="phone-screen">
+              <img src={photo.src} alt="" draggable={false} />
+              <div className="phone-top">
+                <span>9:41</span>
+                <span className="phone-island" />
+                <Smartphone size={11} />
+              </div>
+              <div className="phone-send">
+                <span className="phone-send-icon">
+                  <Upload size={11} />
+                </span>
+                <span>
+                  <strong>Send to Facet</strong>
+                  <small>1 photo · full quality</small>
+                </span>
+              </div>
+            </div>
+          </div>
+          <span className="phone-caption">Facet Link · phone side</span>
+        </div>
+
+        <div className="phone-copy">
+          <div className="pair-card">
+            <div className="qr-wrap">
+              <PseudoQr />
+              <span className="qr-tag">Placeholder</span>
+            </div>
+            <div className="pair-info">
+              <span className="pair-label">Pairing code</span>
+              <span className="pair-code">FACET-7K2Q</span>
+              <span className="pair-status">
+                <span className="dot" aria-hidden="true" />
+                Relay placeholder · not connected
+              </span>
+              <p className="pair-note">
+                The local-network phone relay is an empty slot in this build. The code above is a
+                visual placeholder and does not scan.
+              </p>
+            </div>
+          </div>
+
+          <div className="or-line" aria-hidden="true">
+            <span>or</span>
+          </div>
+
+          <button
+            type="button"
+            className="btn btn-primary btn-wide"
+            onClick={() => {
+              onPickLocal();
+              onClose();
+            }}
+          >
+            <FolderOpen size={16} aria-hidden="true" />
+            Choose files from this PC
+          </button>
+          <p className="fineprint">
+            JPG, PNG, or WebP. Files are read on this device and never uploaded. In the full app,
+            phone photos travel only over your local network.
+          </p>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+/* ---------- Export modal ---------- */
+
+const FORMAT_OPTIONS: Array<{ id: ExportFormat; label: string; hint: string }> = [
+  { id: 'jpeg', label: 'JPEG', hint: 'Small files, easy to share' },
+  { id: 'png', label: 'PNG', hint: 'Lossless, largest files' },
+  { id: 'webp', label: 'WebP', hint: 'Small files, high quality' },
+];
+
+const RESOLUTION_OPTIONS: Array<{ id: ExportResolution; label: string }> = [
+  { id: 'original', label: 'Original' },
+  { id: '4k', label: '4K' },
+  { id: '2x', label: '2×' },
+];
+
+interface ExportModalProps {
+  photo: Photo;
+  onClose: () => void;
+  onExported: (message: string, tone?: 'ok' | 'info' | 'warn') => void;
+}
+
+export function ExportModal({ photo, onClose, onExported }: ExportModalProps) {
+  const [format, setFormat] = useState<ExportFormat>('jpeg');
+  const [resolution, setResolution] = useState<ExportResolution>(
+    photo.edits.upscaled ? '4k' : 'original',
+  );
+  const [quality, setQuality] = useState(92);
+  const [includeEdits, setIncludeEdits] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const dims = targetDimensions(photo.width, photo.height, resolution);
+  const formatMeta = FORMAT_OPTIONS.find((item) => item.id === format) ?? FORMAT_OPTIONS[0];
+  const previewSrc = resultSource(photo, includeEdits);
+  const saveVerb = window.facet ? 'Save' : 'Export';
+
+  const handleExport = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      // Let the busy state paint before heavy sharpening work starts.
+      await new Promise((resolve) => window.setTimeout(resolve, 40));
+      const result = await renderExport(photo, {
+        format,
+        quality: quality / 100,
+        resolution,
+        includeEdits,
+      });
+
+      if (window.facet) {
+        const buffer = await result.blob.arrayBuffer();
+        const saved = await window.facet.saveImage(buffer, result.filename);
+        if (saved.canceled) {
+          setBusy(false);
+          return;
+        }
+        onExported(
+          `Saved ${result.width} × ${result.height} px as ${saved.filePath ?? result.filename}.`,
+          'ok',
+        );
+        onClose();
+        return;
+      }
+
+      const url = URL.createObjectURL(result.blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = result.filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+      onExported(
+        `Exported ${result.filename} · ${formatBytes(result.blob.size)}.`,
+        'ok',
+      );
+      onClose();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'The export could not be finished.');
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal label="Export photo" className="export-modal" onClose={onClose}>
+      <div className="modal-head">
+        <span className="modal-kicker">Export</span>
+        <h2 className="modal-title">Save this frame.</h2>
+        <p className="modal-blurb">
+          Pick a format and size. Adjustments are baked into the exported file, and the original
+          stays untouched.
+        </p>
+      </div>
+
+      <div className="export-photo-row">
+        <span className="export-thumb" style={{ backgroundImage: `url("${previewSrc}")` }} />
+        <span className="export-photo-copy">
+          <strong>{photo.name}</strong>
+          <span>
+            {includeEdits ? 'Edited frame' : 'Original frame'} · {photo.width} × {photo.height} px
+            source
+          </span>
+        </span>
+        <span className="export-ready">
+          {dims.width} × {dims.height} px
+        </span>
+      </div>
+
+      <Section title="Format">
+        <div className="choice-grid" role="group" aria-label="Export format">
+          {FORMAT_OPTIONS.map((option) => {
+            const selected = format === option.id;
+            return (
+              <button
+                key={option.id}
+                type="button"
+                className={`choice-card ${selected ? 'selected' : ''}`}
+                aria-pressed={selected}
+                onClick={() => setFormat(option.id)}
+              >
+                <span className="choice-label">{option.label}</span>
+                <span className="choice-hint">{option.hint}</span>
+              </button>
+            );
+          })}
+        </div>
+      </Section>
+
+      <Section title="Resolution">
+        <div className="choice-grid" role="group" aria-label="Export resolution">
+          {RESOLUTION_OPTIONS.map((option) => {
+            const selected = resolution === option.id;
+            const optionDims = targetDimensions(photo.width, photo.height, option.id);
+            return (
+              <button
+                key={option.id}
+                type="button"
+                className={`choice-card ${selected ? 'selected' : ''}`}
+                aria-pressed={selected}
+                onClick={() => setResolution(option.id)}
+              >
+                <span className="choice-label">{option.label}</span>
+                <span className="choice-dims">
+                  {optionDims.width} × {optionDims.height}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        {resolution !== 'original' ? (
+          <p className="choice-note">
+            {resolution === '4k'
+              ? 'Fits the long edge to 3840 px. The extra pixels use high-quality interpolation.'
+              : 'Doubles both sides, up to a 6144 px long edge. The extra pixels use high-quality interpolation.'}
+          </p>
+        ) : null}
+      </Section>
+
+      {format !== 'png' ? (
+        <Section title="Quality" aside={format === 'jpeg' ? 'JPEG · 50–100' : 'WebP · 50–100'}>
+          <RangeControl
+            label="Compression quality"
+            value={quality}
+            min={50}
+            max={100}
+            unit="%"
+            onChange={setQuality}
+          />
+        </Section>
+      ) : null}
+
+      <div className="export-include">
+        <Toggle
+          label="Include my adjustments"
+          description="Bake in light, color, crispness, and the demo restore."
+          checked={includeEdits}
+          onChange={setIncludeEdits}
+        />
+      </div>
+
+      <div className="export-summary">
+        <span>
+          {formatMeta.label} · {dims.width} × {dims.height} px
+        </span>
+        <span>On-device render</span>
+      </div>
+
+      {error ? (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+
+      <div className="export-actions">
+        <button type="button" className="btn btn-ghost" onClick={onClose} disabled={busy}>
+          Cancel
+        </button>
+        <button type="button" className="btn btn-primary" onClick={handleExport} disabled={busy}>
+          {busy ? (
+            <span className="btn-spinner" aria-hidden="true" />
+          ) : (
+            <Download size={15} aria-hidden="true" />
+          )}
+          {busy ? `Rendering ${dims.width} × ${dims.height} px…` : `${saveVerb} ${formatMeta.label}`}
+        </button>
+      </div>
+      <p className="fineprint export-fineprint">
+        Rendering happens on this PC. Nothing is uploaded.
+      </p>
+    </Modal>
+  );
+}

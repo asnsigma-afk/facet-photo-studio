@@ -1,0 +1,62 @@
+export type ToolId = 'enhance' | 'face' | 'restore' | 'upscale' | 'background' | 'adjust';
+
+export type BackgroundPresetId = 'original' | 'sand' | 'olive' | 'clay' | 'dusk';
+
+export interface Edits {
+  exposure: number;
+  contrast: number;
+  warmth: number;
+  vibrance: number;
+  sharpen: number;
+  restored: boolean;
+  enhanced: boolean;
+  upscaled: boolean;
+  faceSwapPreview: boolean;
+  bgPreset: BackgroundPresetId;
+}
+
+export type PhotoKind = 'portrait' | 'archive' | 'source' | 'import';
+
+export interface Photo {
+  id: string;
+  name: string;
+  subtitle: string;
+  src: string;
+  restoredSrc?: string;
+  width: number;
+  height: number;
+  kind: PhotoKind;
+  edits: Edits;
+}
+
+export interface FaceSource {
+  id: string;
+  name: string;
+  subtitle: string;
+  src: string;
+}
+
+export interface HistogramData {
+  r: number[];
+  g: number[];
+  b: number[];
+}
+
+export type ExportFormat = 'jpeg' | 'png' | 'webp';
+export type ExportResolution = 'original' | '4k' | '2x';
+
+export type ModalId = 'phone' | 'export' | null;
+
+export interface ToastMessage {
+  id: number;
+  tone: 'ok' | 'info' | 'warn';
+  text: string;
+}
+
+export interface JobState {
+  title: string;
+  step: string;
+  progress: number;
+  kicker: string;
+  hint: string;
+}
