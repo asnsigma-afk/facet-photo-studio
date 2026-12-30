@@ -3,8 +3,9 @@
 /**
  * Facet LLM bridge.
  *
- * Reads provider settings from the process environment only. The key never
- * leaves this module, never reaches the renderer, and is never logged.
+ * Reads the effective provider settings from the env object it receives (the
+ * AI settings store merged over process env). The key never leaves this module,
+ * never reaches the renderer, and is never logged.
  * Works with OpenAI-compatible /models and /chat/completions endpoints.
  */
 
@@ -16,15 +17,8 @@ const FALLBACK_MODEL = 'gpt-4o-mini';
 const EDIT_TIMEOUT_MS = 45000;
 const STATUS_TIMEOUT_MS = 4500;
 
+// AI results are clamped to the same ranges as the editor sliders.
 const LIMITS = {
-  exposure: [-40, 40],
-  contrast: [-35, 40],
-  warmth: [-35, 45],
-  vibrance: [-100, 45],
-  sharpen: [0, 50],
-};
-
-const CURRENT_LIMITS = {
   exposure: [-100, 100],
   contrast: [-100, 100],
   warmth: [-100, 100],
@@ -32,18 +26,20 @@ const CURRENT_LIMITS = {
   sharpen: [0, 100],
 };
 
+const CURRENT_LIMITS = LIMITS;
+
 const SYSTEM_PROMPT = `You are the edit planner for Facet, a photo editor. You turn a plain-language photo edit request into careful global tone adjustments. You cannot see the photo. Never claim to add, remove, move, or replace objects, people, or backgrounds.
 Return ONE JSON object and nothing else. Use exactly this shape:
 {"title":"two to four word look name","reply":"one short sentence about what changed","adjustments":{"exposure":0,"contrast":0,"warmth":0,"vibrance":0,"sharpen":0}}
 Rules:
 - adjustments are complete new absolute values, not deltas.
 - Use integers only.
-- exposure: -40 to 40. Positive is brighter.
-- contrast: -35 to 40. Negative is softer.
-- warmth: -35 to 45. Positive warms the light; negative cools it.
-- vibrance: -100 to 45. -100 gives black and white. Positive makes color richer.
-- sharpen: 0 to 50. Use small values for portraits, larger values only for crisp detail requests.
-- Keep changes natural and restrained. Keep all unspecified values at the currentAdjustments value.
+- exposure: -100 to 100. Positive is brighter.
+- contrast: -100 to 100. Negative is softer.
+- warmth: -100 to 100. Positive warms the light; negative cools it.
+- vibrance: -100 to 100. -100 gives black and white. Positive makes color richer.
+- sharpen: 0 to 100. Use small values for portraits, larger values only for crisp detail requests.
+- Keep changes natural and restrained. Use small steps (usually within about 40 for exposure, contrast, warmth, and vibrance, and below 50 for sharpen) unless the user asks for a strong look. Keep all unspecified values at the currentAdjustments value.
 - If the request is not about light, color, tone, or detail, return currentAdjustments unchanged and say in reply that only tone edits are supported.
 - No markdown, no comments, no extra keys.`;
 
@@ -247,8 +243,19 @@ function fail(code, error, extra = {}) {
   return { ok: false, code, error, ...extra };
 }
 
+// When no model is set, the first listed model is remembered for a short time
+// so each edit does not make an extra /models request.
+const MODEL_CACHE_TTL_MS = 60000;
+const MODEL_CACHE_MAX = 8;
+const modelCache = new Map();
+
 async function resolveModel(config, env) {
   if (config.model) return { model: config.model };
+  const cacheKey = `${config.baseUrl}\n${config.key}`;
+  const cached = modelCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < MODEL_CACHE_TTL_MS) {
+    return { model: cached.model };
+  }
   const status = await getStatus(env);
   if (status.state !== 'connected' || !status.model) {
     return {
@@ -260,6 +267,12 @@ async function resolveModel(config, env) {
             : 'provider_error',
       detail: status.detail,
     };
+  }
+  modelCache.set(cacheKey, { at: Date.now(), model: status.model });
+  while (modelCache.size > MODEL_CACHE_MAX) {
+    const oldest = modelCache.keys().next().value;
+    if (oldest === undefined) break;
+    modelCache.delete(oldest);
   }
   return { model: status.model };
 }

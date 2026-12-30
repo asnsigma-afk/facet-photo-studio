@@ -5,8 +5,40 @@ const path = require('node:path');
 const llm = require('./llm.cjs');
 const aiStore = require('./ai-store.cjs');
 
+// Set the runtime app name before any path is read. Electron uses it for the
+// user-data folder, so this makes the folders match the docs:
+// %APPDATA%\Facet\facet.env and %APPDATA%\Facet\facet-ai.json.
+app.setName('Facet');
+
 const isDev = process.argv.includes('--dev');
 const aiSettingsFile = () => path.join(app.getPath('userData'), 'facet-ai.json');
+
+/**
+ * Earlier builds stored settings under %APPDATA%\facet-photo-studio. Copy a
+ * file once to the new folder when the new file does not exist yet.
+ */
+function migrateLegacyUserData() {
+  try {
+    const legacy = path.join(app.getPath('appData'), 'facet-photo-studio');
+    const current = app.getPath('userData');
+    if (path.resolve(legacy) === path.resolve(current)) return;
+    for (const name of ['facet.env', 'facet-ai.json']) {
+      const from = path.join(legacy, name);
+      const to = path.join(current, name);
+      if (fsSync.existsSync(from) && !fsSync.existsSync(to)) {
+        fsSync.mkdirSync(current, { recursive: true });
+        fsSync.copyFileSync(from, to);
+        try {
+          fsSync.chmodSync(to, 0o600);
+        } catch {
+          // Not all file systems support chmod.
+        }
+      }
+    }
+  } catch {
+    // Migration is optional and must never stop the editor.
+  }
+}
 
 /**
  * Loads optional runtime settings from facet.env in the app's user-data folder.
@@ -147,6 +179,7 @@ ipcMain.handle('facet:ai-settings-clear', async () => {
 });
 
 app.whenReady().then(() => {
+  migrateLegacyUserData();
   loadUserEnvFile();
   Menu.setApplicationMenu(null);
   createWindow();

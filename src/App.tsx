@@ -54,6 +54,11 @@ interface JobPlan {
 
 const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
 
+// Some drag sources (for example file managers on Windows) send an empty MIME
+// type. Fall back to the file extension so those photos still import.
+const looksLikeImage = (file: File) =>
+  file.type.startsWith('image/') || /\.(jpe?g|png|webp)$/i.test(file.name);
+
 function cloneSamples(): Photo[] {
   return SAMPLE_PHOTOS.map((photo) => ({ ...photo, edits: { ...photo.edits } }));
 }
@@ -108,6 +113,7 @@ export default function App() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const importCounterRef = useRef(0);
   const importedUrlsRef = useRef<string[]>([]);
+  const histPhotoRef = useRef<string | null>(null);
 
   const activePhoto = useMemo(
     () => photos.find((photo) => photo.id === activeId) ?? photos[0],
@@ -132,14 +138,19 @@ export default function App() {
   }, [activePhoto.name]);
 
   // Live histogram: follows the active frame, the demo restore, and all tone edits.
+  // The old chart stays visible while the new one is computed, so the panel does
+  // not flash empty during slider drags.
   useEffect(() => {
     let cancelled = false;
-    setHistogram(null);
+    if (histPhotoRef.current !== activePhoto.id) {
+      histPhotoRef.current = activePhoto.id;
+      setHistogram(null);
+    }
     const timer = window.setTimeout(() => {
       const src = resultSource(activePhoto, true);
       const filter = buildCssFilter(activePhoto.edits);
       computeHistogram(src, filter).then((data) => {
-        if (!cancelled) setHistogram(data);
+        if (!cancelled && data) setHistogram(data);
       });
     }, 80);
     return () => {
@@ -213,6 +224,16 @@ export default function App() {
       if (modal || job) return;
       const meta = event.ctrlKey || event.metaKey;
       if (!meta) return;
+      // Let text fields keep their own undo. Sliders still use photo undo.
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (
+        target?.isContentEditable ||
+        tag === 'TEXTAREA' ||
+        (tag === 'INPUT' && (target as HTMLInputElement).type !== 'range')
+      ) {
+        return;
+      }
       const key = event.key.toLowerCase();
       if (key === 'z') {
         event.preventDefault();
@@ -247,8 +268,13 @@ export default function App() {
   const handleEditEnd = () => {
     const snapshot = dragSnapshotRef.current;
     if (snapshot && dragDirtyRef.current) {
-      setPast((history) => [...history.slice(-(MAX_HISTORY - 1)), snapshot]);
-      setFuture([]);
+      const before = snapshot.find((photo) => photo.id === activePhoto.id)?.edits;
+      const now = photosRef.current.find((photo) => photo.id === activePhoto.id)?.edits;
+      // Skip a history entry when the drag ended on the same values.
+      if (JSON.stringify(before) !== JSON.stringify(now)) {
+        setPast((history) => [...history.slice(-(MAX_HISTORY - 1)), snapshot]);
+        setFuture([]);
+      }
     }
     dragSnapshotRef.current = null;
     dragDirtyRef.current = false;
@@ -362,45 +388,52 @@ export default function App() {
 
   /* ---------- Imports ---------- */
 
-  const handleFiles = async (files: File[]) => {
-    const candidates = files.filter((file) => file.type.startsWith('image/'));
-    if (candidates.length === 0) {
-      pushToast('Choose an image file: JPG, PNG, or WebP.', 'warn');
-      return;
-    }
-
-    const added: Photo[] = [];
-    for (const file of candidates.slice(0, 16)) {
-      const src = URL.createObjectURL(file);
-      try {
-        const image = await loadImage(src);
-        importedUrlsRef.current.push(src);
-        const id = `local-${Date.now()}-${++importCounterRef.current}`;
-        added.push({
-          id,
-          name: file.name.replace(/\.[^.]+$/, '') || 'Imported photo',
-          subtitle: 'Imported from this PC',
-          src,
-          width: image.naturalWidth || 1,
-          height: image.naturalHeight || 1,
-          kind: 'import',
-          edits: neutralEdits(),
-        });
-      } catch {
-        URL.revokeObjectURL(src);
-        pushToast(`Could not open ${file.name}. Use a JPG, PNG, or WebP file.`, 'warn');
+  const handleFiles = useCallback(
+    async (files: File[]) => {
+      const candidates = files.filter(looksLikeImage);
+      if (candidates.length === 0) {
+        pushToast('Choose an image file: JPG, PNG, or WebP.', 'warn');
+        return;
       }
-    }
 
-    if (added.length > 0) {
-      commitPhotos([...photosRef.current, ...added]);
-      setActiveId(added[0].id);
-      pushToast(
-        `${added.length} ${added.length === 1 ? 'photo' : 'photos'} added from this PC.`,
-        'ok',
+      // Decode in parallel so a batch of photos opens in one wait.
+      const opened = await Promise.all(
+        candidates.slice(0, 16).map(async (file): Promise<Photo | null> => {
+          const src = URL.createObjectURL(file);
+          try {
+            const image = await loadImage(src);
+            importedUrlsRef.current.push(src);
+            const id = `local-${Date.now()}-${++importCounterRef.current}`;
+            return {
+              id,
+              name: file.name.replace(/\.[^.]+$/, '') || 'Imported photo',
+              subtitle: 'Imported from this PC',
+              src,
+              width: image.naturalWidth || 1,
+              height: image.naturalHeight || 1,
+              kind: 'import',
+              edits: neutralEdits(),
+            };
+          } catch {
+            URL.revokeObjectURL(src);
+            pushToast(`Could not open ${file.name}. Use a JPG, PNG, or WebP file.`, 'warn');
+            return null;
+          }
+        }),
       );
-    }
-  };
+      const added = opened.filter((item): item is Photo => item !== null);
+
+      if (added.length > 0) {
+        commitPhotos([...photosRef.current, ...added]);
+        setActiveId(added[0].id);
+        pushToast(
+          `${added.length} ${added.length === 1 ? 'photo' : 'photos'} added from this PC.`,
+          'ok',
+        );
+      }
+    },
+    [commitPhotos, pushToast],
+  );
 
   const handleFaceSourceUpload = async (file: File) => {
     if (!file.type.startsWith('image/')) {
@@ -580,6 +613,13 @@ export default function App() {
     [pushToast],
   );
 
+  // Stable callbacks so the top bar and tool rail can skip re-renders.
+  const openImport = useCallback(() => fileInputRef.current?.click(), []);
+  const openPhone = useCallback(() => setModal('phone'), []);
+  const openExport = useCallback(() => setModal('export'), []);
+  const openSettings = useCallback(() => setModal('settings'), []);
+  const refreshAiClick = useCallback(() => void refreshAi(), [refreshAi]);
+
   function updateSettings<K extends keyof ToolSettings>(key: K, value: ToolSettings[K]) {
     setSettings((current) => ({ ...current, [key]: value }));
   }
@@ -605,10 +645,10 @@ export default function App() {
         canRedo={future.length > 0}
         onUndo={undo}
         onRedo={redo}
-        onImport={() => fileInputRef.current?.click()}
-        onOpenPhone={() => setModal('phone')}
-        onOpenExport={() => setModal('export')}
-        onOpenSettings={() => setModal('settings')}
+        onImport={openImport}
+        onOpenPhone={openPhone}
+        onOpenExport={openExport}
+        onOpenSettings={openSettings}
       />
 
       <div className="workspace">
@@ -619,7 +659,7 @@ export default function App() {
           aiNote={aiNote}
           job={job}
           onSelectPhoto={setActiveId}
-          onImportClick={() => fileInputRef.current?.click()}
+          onImportClick={openImport}
           onDropFiles={handleFiles}
         />
         <Inspector
@@ -640,12 +680,12 @@ export default function App() {
           onRun={runJob}
           aiStatus={aiStatus}
           onAiEdit={handleAiEdit}
-          onRefreshAi={() => void refreshAi()}
+          onRefreshAi={refreshAiClick}
           onCommitEdit={handleCommitEdit}
           onCopyEdits={handleCopyEdits}
           onPasteEdits={handlePasteEdits}
           canPaste={copiedTone !== null}
-          onOpenSettings={() => setModal('settings')}
+          onOpenSettings={openSettings}
         />
       </div>
 
@@ -666,7 +706,7 @@ export default function App() {
             <Cpu size={12} aria-hidden="true" /> Hybrid workspace
           </span>
           <span className="status-sep" aria-hidden="true" />
-          <span className="status-item">MIT licensed · v0.2</span>
+          <span className="status-item">MIT licensed · v2.1</span>
         </div>
       </footer>
 
@@ -687,7 +727,7 @@ export default function App() {
         <PhoneImportModal
           photo={activePhoto}
           onClose={closeModal}
-          onPickLocal={() => fileInputRef.current?.click()}
+          onPickLocal={openImport}
         />
       ) : null}
 

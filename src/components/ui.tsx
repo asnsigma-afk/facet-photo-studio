@@ -1,4 +1,4 @@
-import { useId, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type CSSProperties, type ReactNode } from 'react';
 import { Check, Info, TriangleAlert } from 'lucide-react';
 import type { HistogramData, ToastMessage } from '../types';
 
@@ -44,6 +44,47 @@ export function RangeControl({
   const id = useId();
   const pct = Math.min(100, Math.max(0, ((value - min) / (max - min)) * 100));
 
+  // Fast slider drags fire many change events per frame. Coalesce them into one
+  // update per animation frame so each edit costs a single render.
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  const pendingRef = useRef<number | null>(null);
+  const frameRef = useRef(0);
+
+  const flush = () => {
+    if (frameRef.current) {
+      cancelAnimationFrame(frameRef.current);
+      frameRef.current = 0;
+    }
+    const pending = pendingRef.current;
+    pendingRef.current = null;
+    if (pending !== null) onChangeRef.current(pending);
+  };
+
+  const queue = (next: number) => {
+    pendingRef.current = next;
+    if (frameRef.current) return;
+    frameRef.current = requestAnimationFrame(() => {
+      frameRef.current = 0;
+      const pending = pendingRef.current;
+      pendingRef.current = null;
+      if (pending !== null) onChangeRef.current(pending);
+    });
+  };
+
+  useEffect(
+    () => () => {
+      if (frameRef.current) cancelAnimationFrame(frameRef.current);
+      frameRef.current = 0;
+    },
+    [],
+  );
+
+  const finish = () => {
+    flush();
+    onEnd?.();
+  };
+
   return (
     <div className="control">
       <div className="control-head">
@@ -66,17 +107,20 @@ export function RangeControl({
         value={value}
         aria-label={label}
         style={{ '--fill': `${pct}%` } as CSSProperties}
-        onChange={(event) => onChange(Number(event.target.value))}
-        onPointerDown={onBegin}
-        onPointerUp={onEnd}
-        onPointerCancel={onEnd}
+        onChange={(event) => queue(Number(event.target.value))}
+        onPointerDown={() => {
+          flush();
+          onBegin?.();
+        }}
+        onPointerUp={finish}
+        onPointerCancel={finish}
         onKeyDown={(event) => {
           if (event.key.startsWith('Arrow') || event.key === 'Home' || event.key === 'End') onBegin?.();
         }}
         onKeyUp={(event) => {
-          if (event.key.startsWith('Arrow') || event.key === 'Home' || event.key === 'End') onEnd?.();
+          if (event.key.startsWith('Arrow') || event.key === 'Home' || event.key === 'End') finish();
         }}
-        onBlur={onEnd}
+        onBlur={finish}
       />
     </div>
   );

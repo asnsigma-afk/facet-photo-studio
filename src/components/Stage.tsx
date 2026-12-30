@@ -1,4 +1,5 @@
 import {
+  memo,
   useEffect,
   useRef,
   useState,
@@ -35,6 +36,33 @@ interface StageProps {
 function afterSource(photo: Photo): string {
   return photo.edits.restored && photo.restoredSrc ? photo.restoredSrc : photo.src;
 }
+
+interface FilmItemProps {
+  item: Photo;
+  active: boolean;
+  index: number;
+  onSelect: (id: string) => void;
+}
+
+/** Only the filmstrip item whose photo changed re-renders during slider drags. */
+const FilmItem = memo(function FilmItem({ item, active, index, onSelect }: FilmItemProps) {
+  const thumb = item.edits.restored && item.restoredSrc ? item.restoredSrc : item.src;
+  return (
+    <button
+      type="button"
+      className={`film-item ${active ? 'active' : ''}`}
+      aria-current={active ? 'true' : undefined}
+      onClick={() => onSelect(item.id)}
+      title={`${item.name} — ${item.subtitle}`}
+    >
+      <span className="film-thumb-wrap">
+        <img className="film-thumb" src={thumb} alt="" draggable={false} decoding="async" />
+        <span className="film-index">{String(index + 1).padStart(2, '0')}</span>
+      </span>
+      <span className="film-name">{item.name}</span>
+    </button>
+  );
+});
 
 export function Stage({
   photo,
@@ -144,9 +172,10 @@ export function Stage({
   };
 
   const onDrop = (event: DragEvent<HTMLDivElement>) => {
+    const files = Array.from(event.dataTransfer.files ?? []);
+    if (!hasFiles(event) && files.length === 0) return;
     event.preventDefault();
     setDropActive(false);
-    const files = Array.from(event.dataTransfer.files ?? []);
     if (files.length > 0) onDropFiles(files);
   };
 
@@ -317,26 +346,15 @@ export function Stage({
       </div>
 
       <div className="filmstrip" aria-label="Photos in this session">
-        {photos.map((item, index) => {
-          const active = item.id === photo.id;
-          const thumb = item.edits.restored && item.restoredSrc ? item.restoredSrc : item.src;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              className={`film-item ${active ? 'active' : ''}`}
-              aria-current={active ? 'true' : undefined}
-              onClick={() => onSelectPhoto(item.id)}
-              title={`${item.name} — ${item.subtitle}`}
-            >
-              <span className="film-thumb-wrap">
-                <img className="film-thumb" src={thumb} alt="" draggable={false} />
-                <span className="film-index">{String(index + 1).padStart(2, '0')}</span>
-              </span>
-              <span className="film-name">{item.name}</span>
-            </button>
-          );
-        })}
+        {photos.map((item, index) => (
+          <FilmItem
+            key={item.id}
+            item={item}
+            active={item.id === photo.id}
+            index={index}
+            onSelect={onSelectPhoto}
+          />
+        ))}
 
         <button type="button" className="film-item film-add" onClick={onImportClick} title="Import photos">
           <span className="film-thumb-wrap film-add-box">
