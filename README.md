@@ -2,7 +2,25 @@
 
 Facet is a free, open-source AI photo editor for Windows 11. It pairs a warm, local darkroom workspace with an optional AI edit assistant.
 
-**Version:** v2 (package `0.2.0`) · **License:** MIT · **Platform:** Windows 11 x64
+**Version:** v2.1 (package `2.1.0`) · **License:** MIT · **Platform:** Windows 11 x64
+
+## What is new in v2.1
+
+- **Bug fixes**
+  - Desktop settings now live in the documented `%APPDATA%\Facet\` folder. Old `facet.env` and `facet-ai.json` files are copied there once.
+  - Ctrl+Z inside the AI prompt or a settings field edits the text only. It no longer undoes the photo.
+  - The histogram stays visible while you drag a slider.
+  - Saved files use the same sharpness as the preview.
+  - AI edits accept the full slider range (±100 instead of ±40).
+  - Saving AI settings with an empty model no longer erases the saved model.
+  - Photo drops from Windows file managers with no MIME type now import by file extension.
+  - A drag that ends on the same value no longer adds a useless undo step.
+- **Performance**
+  - Slider drags update once per screen frame.
+  - The histogram reuses decoded images instead of loading the photo again on each change.
+  - The top bar, tool rail, and filmstrip thumbnails skip re-renders while you drag a slider.
+  - Photo batches decode in parallel.
+  - The AI bridge remembers the listed model for 60 seconds, so each edit makes one fewer request.
 
 ## What is new in v2
 
@@ -18,12 +36,12 @@ Facet is a free, open-source AI photo editor for Windows 11. It pairs a warm, lo
 
 Get the latest Windows build from [Releases](https://github.com/asnsigma-afk/facet-photo-studio/releases):
 
-- `Facet-0.2.0-Setup-x64.exe` — installer for Windows 11.
-- `Facet-0.2.0-win-x64-portable.zip` — portable folder build. Unzip and run `Facet.exe`.
+- `Facet-2.1.0-Setup-x64.exe` — installer for Windows 11.
+- `Facet-2.1.0-win-x64-portable.zip` — portable folder build. Unzip and run `Facet.exe`.
 
-The Windows builds are produced and smoke-tested on a Windows runner by the [Windows build & release workflow](.github/workflows/windows-release.yml).
+The Windows builds are produced and smoke-tested on a Windows runner by the [Windows build & release workflow](.github/workflows/windows-release.yml). The release tag follows the `package.json` version.
 
-> v1 remains available at tag [`v1.0.0`](https://github.com/asnsigma-afk/facet-photo-studio/releases/tag/v1.0.0).
+> Earlier versions remain available at tag [`v2.0.0`](https://github.com/asnsigma-afk/facet-photo-studio/releases/tag/v2.0.0) and tag [`v1.0.0`](https://github.com/asnsigma-afk/facet-photo-studio/releases/tag/v1.0.0).
 
 ## AI provider setup
 

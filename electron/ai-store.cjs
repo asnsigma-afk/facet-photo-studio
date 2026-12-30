@@ -138,7 +138,8 @@ function saveSettings(file, input, env) {
     }
   }
 
-  const model = typeof body.model === 'string' ? body.model.trim() : '';
+  // An omitted model field keeps the saved model; an empty string clears it.
+  const model = typeof body.model === 'string' ? body.model.trim() : stored.model;
   if (model.length > MAX_MODEL) {
     return { ok: false, code: 'bad_model', error: 'The model name is too long.' };
   }

@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Download, FolderOpen, Redo2, Settings, Smartphone, Undo2 } from 'lucide-react';
 import { BrandMark } from './ui';
 
@@ -13,7 +14,7 @@ interface TopBarProps {
   onOpenSettings: () => void;
 }
 
-export function TopBar({
+export const TopBar = memo(function TopBar({
   projectName,
   canUndo,
   canRedo,
@@ -93,4 +94,4 @@ export function TopBar({
       </div>
     </header>
   );
-}
+});

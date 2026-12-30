@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { TOOLS } from '../data';
 import type { ToolId } from '../types';
 
@@ -6,7 +7,7 @@ interface ToolRailProps {
   onSelect: (tool: ToolId) => void;
 }
 
-export function ToolRail({ activeTool, onSelect }: ToolRailProps) {
+export const ToolRail = memo(function ToolRail({ activeTool, onSelect }: ToolRailProps) {
   return (
     <nav className="rail" aria-label="Editing tools">
       {TOOLS.map((tool) => {
@@ -27,7 +28,7 @@ export function ToolRail({ activeTool, onSelect }: ToolRailProps) {
         );
       })}
       <div className="rail-spacer" />
-      <span className="rail-version">v0.2</span>
+      <span className="rail-version">v2.1</span>
     </nav>
   );
-}
+});

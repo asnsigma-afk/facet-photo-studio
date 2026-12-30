@@ -8,8 +8,7 @@ import {
   saveAiSettings,
   type AiSettings,
 } from '../lib/ai';
-import { formatBytes, renderExport, targetDimensions } from '../lib/image';
-import { resultSource } from '../lib/image';
+import { formatBytes, renderExport, resultSource, targetDimensions } from '../lib/image';
 import { RangeControl, Section, Toggle } from './ui';
 
 /* ---------- Shared modal shell ---------- */

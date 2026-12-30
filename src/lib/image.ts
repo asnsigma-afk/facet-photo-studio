@@ -14,6 +14,8 @@ const clamp = (value: number, min: number, max: number) => Math.min(max, Math.ma
  * the 2D canvas exporter, so the saved file matches the screen.
  */
 export function buildCssFilter(edits: Edits): string {
+  // Neutral tone values need no filter pass at all.
+  if (!edits.exposure && !edits.contrast && !edits.warmth && !edits.vibrance) return 'none';
   const exposure = 1 + (edits.exposure / 100) * 0.42;
   const contrast = 1 + (edits.contrast / 100) * 0.48;
   // Negative vibrance reaches true black and white at -100; positive vibrance is gentler.
@@ -59,11 +61,38 @@ export function loadImage(src: string): Promise<HTMLImageElement> {
   });
 }
 
+const IMAGE_CACHE_MAX = 10;
+const imageCache = new Map<string, HTMLImageElement>();
+
+/**
+ * Decoded images are reused by the live histogram so slider changes do not
+ * fetch and decode the same photo again. The map is small and bounded.
+ */
+function loadCachedImage(src: string): Promise<HTMLImageElement> {
+  const cached = imageCache.get(src);
+  if (cached) {
+    imageCache.delete(src);
+    imageCache.set(src, cached);
+    return Promise.resolve(cached);
+  }
+  return loadImage(src).then((image) => {
+    imageCache.set(src, image);
+    while (imageCache.size > IMAGE_CACHE_MAX) {
+      const oldest = imageCache.keys().next().value;
+      if (oldest === undefined) break;
+      imageCache.delete(oldest);
+    }
+    return image;
+  });
+}
+
+let histogramCanvas: HTMLCanvasElement | null = null;
+
 export async function computeHistogram(src: string, filter = 'none'): Promise<HistogramData | null> {
   try {
-    const image = await loadImage(src);
+    const image = await loadCachedImage(src);
     const size = 120;
-    const canvas = document.createElement('canvas');
+    const canvas = (histogramCanvas ??= document.createElement('canvas'));
     const ratio = image.naturalWidth / image.naturalHeight;
     canvas.width = ratio >= 1 ? size : Math.max(1, Math.round(size * ratio));
     canvas.height = ratio >= 1 ? Math.max(1, Math.round(size / ratio)) : size;
@@ -116,7 +145,10 @@ export function targetDimensions(
   if (resolution === '4k') scale = 3840 / longEdge;
   if (resolution === '2x') scale = 2;
 
-  if (longEdge * scale > MAX_LONG_EDGE) scale = MAX_LONG_EDGE / longEdge;
+  // The cap only applies to upscales. Original export keeps the source size.
+  if (resolution !== 'original' && longEdge * scale > MAX_LONG_EDGE) {
+    scale = MAX_LONG_EDGE / longEdge;
+  }
 
   return {
     width: Math.max(1, Math.round(width * scale)),
@@ -138,25 +170,29 @@ const EXTENSION: Record<ExportFormat, string> = {
 
 function applySharpen(ctx: CanvasRenderingContext2D, width: number, height: number, amount: number) {
   if (amount <= 0 || width < 3 || height < 3) return;
-  const k = (amount / 100) * 0.5;
+  // Same weight as the on-screen SVG filter in Stage.tsx, so the saved file
+  // matches the preview.
+  const k = (amount / 100) * 0.55;
   const center = 1 + 4 * k;
   const source = ctx.getImageData(0, 0, width, height);
   const input = source.data;
   const output = new Uint8ClampedArray(input);
+  const row = width * 4;
+  const lastX = width - 1;
 
   for (let y = 1; y < height - 1; y += 1) {
-    for (let x = 1; x < width - 1; x += 1) {
-      const i = (y * width + x) * 4;
-      const up = i - width * 4;
-      const down = i + width * 4;
-      for (let c = 0; c < 3; c += 1) {
-        output[i + c] = clamp(
-          center * input[i + c] -
-            k * (input[up + c] + input[down + c] + input[i - 4 + c] + input[i + 4 + c]),
-          0,
-          255,
-        );
-      }
+    const rowStart = y * row;
+    const end = rowStart + lastX * 4;
+    for (let i = rowStart + 4; i < end; i += 4) {
+      const up = i - row;
+      const down = i + row;
+      output[i] = center * input[i] - k * (input[up] + input[down] + input[i - 4] + input[i + 4]);
+      output[i + 1] =
+        center * input[i + 1] -
+        k * (input[up + 1] + input[down + 1] + input[i - 3] + input[i + 5]);
+      output[i + 2] =
+        center * input[i + 2] -
+        k * (input[up + 2] + input[down + 2] + input[i - 2] + input[i + 6]);
     }
   }
 
