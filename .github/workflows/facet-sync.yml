@@ -1,7 +1,9 @@
 name: Facet sync
 
 on:
-  workflow_dispatch:
+  push:
+    paths:
+      - .sync/go
 
 permissions:
   contents: write
