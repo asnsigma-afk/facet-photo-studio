@@ -1,0 +1,36 @@
+name: Restore v1 backup
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/bootstrap-v1.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and verify the v1 archive
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors -X POST -o /tmp/facet-v1.tar.gz "https://temp.sh/rnFZX/facet-v1.tar.gz"
+          echo "9f4756a6bcb02d0dfe7e9001c2b6316f41a66f35438d44a3ef9197a4a8483bb0  /tmp/facet-v1.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/facet-v1.tar.gz -C .
+          rm -f .github/workflows/bootstrap-v1.yml
+      - name: Commit restored v1 files
+        run: |
+          set -euo pipefail
+          git config user.name "Facet Maintainer"
+          git config user.email "nilufahmed@gmail.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes to commit"
+            exit 0
+          fi
+          git commit -m "chore: restore complete Facet v1 source and assets"
+          git push
