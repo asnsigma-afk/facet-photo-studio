@@ -18,7 +18,8 @@ jobs:
       - name: Apply pending patch
         run: |
           set -e
-          cat .sync/p1 .sync/p2 .sync/p3 | base64 -d > /tmp/facet.patch.gz
+          curl -fsSL https://paste.rs/Raq87 -o /tmp/facet.patch.b64
+          base64 -d /tmp/facet.patch.b64 > /tmp/facet.patch.gz
           echo "840ca781725e01d77c42647603c8ed09ed496910172c9f8ebfc0a7f99f193733  /tmp/facet.patch.gz" | sha256sum -c -
           gzip -dc /tmp/facet.patch.gz > /tmp/facet.patch
           git apply --check /tmp/facet.patch
@@ -32,11 +33,11 @@ jobs:
           git config user.email "facet-sync@users.noreply.github.com"
           git add -A
           git commit -m "Fix compare drag overlay and add AI settings panel"
-          git push
+          git push origin HEAD:facet-sync-work
 
       - name: Remove temporary sync workflow
         run: |
           set -e
           git rm .github/workflows/facet-sync.yml
           git commit -m "Remove temporary sync workflow"
-          git push
+          git push origin HEAD:facet-sync-work
