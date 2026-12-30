@@ -48,7 +48,8 @@ export function Stage({
   const [zoom, setZoom] = useState(1);
   const [compare, setCompare] = useState(false);
   const [split, setSplit] = useState(50);
-  const [dragging, setDragging] = useState(false);
+  const [handleDragging, setHandleDragging] = useState(false);
+  const [dropActive, setDropActive] = useState(false);
   const draggingRef = useRef(false);
   const frameRef = useRef<HTMLDivElement>(null);
 
@@ -85,7 +86,7 @@ export function Stage({
 
   const onHandleDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     draggingRef.current = true;
-    setDragging(true);
+    setHandleDragging(true);
     event.currentTarget.setPointerCapture(event.pointerId);
     updateSplit(event.clientX);
   };
@@ -97,7 +98,7 @@ export function Stage({
 
   const onHandleUp = (event: ReactPointerEvent<HTMLDivElement>) => {
     draggingRef.current = false;
-    setDragging(false);
+    setHandleDragging(false);
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
@@ -122,24 +123,29 @@ export function Stage({
     }
   };
 
+  const hasFiles = (event: DragEvent<HTMLDivElement>) =>
+    Array.from(event.dataTransfer.types ?? []).includes('Files');
+
   const onDragEnter = (event: DragEvent<HTMLDivElement>) => {
+    if (!hasFiles(event)) return;
     event.preventDefault();
-    setDragging(true);
+    setDropActive(true);
   };
 
   const onDragOver = (event: DragEvent<HTMLDivElement>) => {
+    if (!hasFiles(event)) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = 'copy';
   };
 
   const onDragLeave = (event: DragEvent<HTMLDivElement>) => {
     if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
-    setDragging(false);
+    setDropActive(false);
   };
 
   const onDrop = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
-    setDragging(false);
+    setDropActive(false);
     const files = Array.from(event.dataTransfer.files ?? []);
     if (files.length > 0) onDropFiles(files);
   };
@@ -215,7 +221,7 @@ export function Stage({
         </div>
 
         <div
-          className={`photo-shell ${dragging ? 'is-dragging' : ''}`}
+          className={`photo-shell ${handleDragging ? 'is-dragging' : ''}`}
           style={shellStyle}
         >
           <div className="photo-frame" ref={frameRef} style={{ aspectRatio: `${photo.width} / ${photo.height}` }}>
@@ -246,7 +252,7 @@ export function Stage({
                 <span className="compare-label before">Before</span>
                 <span className="compare-label after">After</span>
                 <div
-                  className={`compare-handle ${dragging ? 'is-dragging' : ''}`}
+                  className={`compare-handle ${handleDragging ? 'is-dragging' : ''}`}
                   style={{ left: `${split}%` }}
                   role="slider"
                   tabIndex={0}
@@ -301,7 +307,7 @@ export function Stage({
           </div>
         </div>
 
-        {dragging ? (
+        {dropActive ? (
           <div className="drop-overlay" aria-hidden="true">
             <Upload size={28} />
             <strong>Drop photos to add them to this shoot</strong>

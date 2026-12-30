@@ -1,6 +1,13 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Download, FolderOpen, Smartphone, Upload, X } from 'lucide-react';
 import type { ExportFormat, ExportResolution, Photo } from '../types';
+import {
+  AI_SETTINGS_EMPTY,
+  clearAiSettings,
+  fetchAiSettings,
+  saveAiSettings,
+  type AiSettings,
+} from '../lib/ai';
 import { formatBytes, renderExport, targetDimensions } from '../lib/image';
 import { resultSource } from '../lib/image';
 import { RangeControl, Section, Toggle } from './ui';
@@ -55,6 +62,209 @@ function Modal({ label, className = '', onClose, children }: ModalProps) {
         {children}
       </div>
     </div>
+  );
+}
+
+/* ---------- AI settings modal ---------- */
+
+interface SettingsModalProps {
+  onClose: () => void;
+  onChanged: (message: string) => void;
+}
+
+export function SettingsModal({ onClose, onChanged }: SettingsModalProps) {
+  const [loading, setLoading] = useState(true);
+  const [current, setCurrent] = useState<AiSettings>(AI_SETTINGS_EMPTY);
+  const [baseUrl, setBaseUrl] = useState('');
+  const [model, setModel] = useState('');
+  const [apiKey, setApiKey] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    void (async () => {
+      const settings = await fetchAiSettings();
+      if (!mountedRef.current) return;
+      setCurrent(settings);
+      setBaseUrl(settings.baseUrl);
+      setModel(settings.model);
+      setLoading(false);
+    })();
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  async function handleSave(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || loading) return;
+    const url = baseUrl.trim();
+    if (!/^https?:\/\/[^\s]+$/i.test(url)) {
+      setError('Enter a valid http:// or https:// base URL, such as http://127.0.0.1:31415/v1.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    const result = await saveAiSettings({
+      baseUrl: url,
+      apiKey: apiKey.trim() || undefined,
+      model: model.trim(),
+    });
+    if (!mountedRef.current) return;
+    setBusy(false);
+    if (!result.ok || !result.settings) {
+      setError(result.error || 'AI settings could not be saved.');
+      return;
+    }
+    onChanged('AI settings saved. Testing the connection.');
+    onClose();
+  }
+
+  async function handleClear() {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    const result = await clearAiSettings();
+    if (!mountedRef.current) return;
+    setBusy(false);
+    if (!result.ok) {
+      setError(result.error || 'Saved AI settings could not be cleared.');
+      return;
+    }
+    onChanged('Saved AI settings cleared.');
+    onClose();
+  }
+
+  return (
+    <Modal label="AI settings" className="settings-modal" onClose={onClose}>
+      <div className="modal-head">
+        <span className="modal-kicker">Settings</span>
+        <h2 className="modal-title">Connect AI.</h2>
+        <p className="modal-blurb">
+          Set the provider once. Every AI tool in Facet uses this connection. Use any
+          OpenAI-compatible API.
+        </p>
+      </div>
+
+      <form className="settings-form" onSubmit={(event) => void handleSave(event)} noValidate>
+        <label className="field">
+          <span className="field-label">API base URL</span>
+          <input
+            className="field-input"
+            type="url"
+            inputMode="url"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="http://127.0.0.1:31415/v1"
+            value={baseUrl}
+            disabled={loading || busy}
+            onChange={(event) => {
+              setBaseUrl(event.target.value);
+              setError(null);
+            }}
+          />
+          <span className="field-hint">
+            Full OpenAI-compatible address, including <code>/v1</code>.
+          </span>
+        </label>
+
+        <label className="field">
+          <span className="field-label">API key</span>
+          <input
+            className="field-input"
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder={
+              current.hasKey
+                ? current.keySource === 'saved'
+                  ? `Saved key ${current.keyHint ?? ''} — leave empty to keep`
+                  : 'Using key from environment — enter a new key to override'
+                : 'Paste your API key'
+            }
+            value={apiKey}
+            disabled={loading || busy}
+            onChange={(event) => {
+              setApiKey(event.target.value);
+              setError(null);
+            }}
+          />
+          <span className="field-hint">
+            Leave empty to keep the current key. The key is never shown again after saving.
+          </span>
+        </label>
+
+        <label className="field">
+          <span className="field-label">
+            Model <span className="field-optional">optional</span>
+          </span>
+          <input
+            className="field-input"
+            type="text"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="Auto — first model the provider lists"
+            value={model}
+            disabled={loading || busy}
+            onChange={(event) => {
+              setModel(event.target.value);
+              setError(null);
+            }}
+          />
+        </label>
+
+        <div className="settings-source">
+          {loading
+            ? 'Reading the current settings…'
+            : current.saved
+              ? 'Status: saved values on this PC are in use.'
+              : current.configured
+                ? 'Status: using values from project secrets or facet.env.'
+                : 'Status: no AI connection is set up yet.'}
+        </div>
+
+        {error ? (
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+        ) : null}
+
+        <div className="settings-actions">
+          {current.saved ? (
+            <button
+              type="button"
+              className="btn btn-ghost settings-clear"
+              onClick={() => void handleClear()}
+              disabled={busy}
+            >
+              Clear saved
+            </button>
+          ) : null}
+          <div className="settings-action-group">
+            <button type="button" className="btn btn-ghost" onClick={onClose} disabled={busy}>
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={loading || busy}
+            >
+              {busy ? <span className="btn-spinner" aria-hidden="true" /> : null}
+              {busy ? 'Saving…' : 'Save and test'}
+            </button>
+          </div>
+        </div>
+      </form>
+
+      <p className="settings-note">
+        Saved only on this PC: <code>%APPDATA%\Facet\facet-ai.json</code> in the desktop app,
+        or <code>.facet-ai.json</code> on the local dev server. The key stays on the server side
+        and is never sent to the screen, exported, or committed. Environment values are the
+        fallback when nothing is saved.
+      </p>
+    </Modal>
   );
 }
 

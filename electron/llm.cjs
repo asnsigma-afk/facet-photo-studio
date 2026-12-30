@@ -129,7 +129,7 @@ async function getStatus(env = process.env) {
     return statusFromConfig(
       config,
       'not-configured',
-      'Add the AI key and base URL to project secrets or the facet.env file, then refresh.',
+      'Add the AI key and base URL in AI settings, project secrets, or facet.env, then refresh.',
     );
   }
 
@@ -273,7 +273,7 @@ async function generateEdit(payload, env = process.env) {
   if (config.missing.length > 0) {
     return fail(
       'not_configured',
-      'AI is not set up. Add the key and base URL to the app environment, then refresh.',
+      'AI is not set up. Add the key and base URL in AI settings, then try again.',
       { missing: config.missing },
     );
   }

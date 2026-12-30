@@ -28,6 +28,40 @@ export interface AiEditResult {
   applied?: boolean;
 }
 
+export interface AiSettings {
+  baseUrl: string;
+  model: string;
+  hasKey: boolean;
+  keyHint: string | null;
+  keySource: 'saved' | 'env' | 'none';
+  saved: boolean;
+  configured: boolean;
+}
+
+export interface AiSettingsInput {
+  baseUrl: string;
+  apiKey?: string;
+  model?: string;
+  clearKey?: boolean;
+}
+
+export interface AiSettingsResult {
+  ok: boolean;
+  settings?: AiSettings;
+  error?: string;
+  code?: string;
+}
+
+export const AI_SETTINGS_EMPTY: AiSettings = {
+  baseUrl: '',
+  model: '',
+  hasKey: false,
+  keyHint: null,
+  keySource: 'none',
+  saved: false,
+  configured: false,
+};
+
 export const AI_CHECKING: AiStatus = {
   state: 'checking',
   model: null,
@@ -80,6 +114,76 @@ export async function fetchAiStatus(): Promise<AiStatus> {
     return offlineStatus();
   } finally {
     window.clearTimeout(timer);
+  }
+}
+
+export async function fetchAiSettings(): Promise<AiSettings> {
+  if (window.facet?.ai) {
+    try {
+      return await window.facet.ai.settings();
+    } catch {
+      return { ...AI_SETTINGS_EMPTY };
+    }
+  }
+
+  try {
+    const response = await fetch('/api/ai/settings', {
+      method: 'GET',
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+    });
+    const data = await readJsonResponse(response);
+    if (!response.ok || !data || typeof data.baseUrl !== 'string') {
+      return { ...AI_SETTINGS_EMPTY };
+    }
+    return data as unknown as AiSettings;
+  } catch {
+    return { ...AI_SETTINGS_EMPTY };
+  }
+}
+
+export async function saveAiSettings(input: AiSettingsInput): Promise<AiSettingsResult> {
+  if (window.facet?.ai) {
+    try {
+      return await window.facet.ai.saveSettings(input);
+    } catch {
+      return { ok: false, error: 'AI settings could not be saved on this PC.' };
+    }
+  }
+
+  try {
+    const response = await fetch('/api/ai/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(input),
+    });
+    const data = await readJsonResponse(response);
+    if (data && typeof data.ok === 'boolean') return data as unknown as AiSettingsResult;
+    return { ok: false, error: 'AI settings could not be saved.' };
+  } catch {
+    return { ok: false, error: 'AI settings could not be saved.' };
+  }
+}
+
+export async function clearAiSettings(): Promise<AiSettingsResult> {
+  if (window.facet?.ai) {
+    try {
+      return await window.facet.ai.clearSettings();
+    } catch {
+      return { ok: false, error: 'Saved AI settings could not be cleared.' };
+    }
+  }
+
+  try {
+    const response = await fetch('/api/ai/settings', {
+      method: 'DELETE',
+      headers: { Accept: 'application/json' },
+    });
+    const data = await readJsonResponse(response);
+    if (data && typeof data.ok === 'boolean') return data as unknown as AiSettingsResult;
+    return { ok: false, error: 'Saved AI settings could not be cleared.' };
+  } catch {
+    return { ok: false, error: 'Saved AI settings could not be cleared.' };
   }
 }
 
