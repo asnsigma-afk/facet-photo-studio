@@ -47,23 +47,28 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
           if (-not (Test-Path 'release/win-unpacked/Facet.exe')) { throw 'Facet.exe is missing from win-unpacked.' }
-          Compress-Archive -Path 'release/win-unpacked/*' -DestinationPath 'release/Facet-0.2.0-win-x64-portable.zip' -Force
-          $installer = 'release/Facet-0.2.0-Setup-x64.exe'
+          $zip = "release/Facet-$version-win-x64-portable.zip"
+          Compress-Archive -Path 'release/win-unpacked/*' -DestinationPath $zip -Force
+          $installer = "release/Facet-$version-Setup-x64.exe"
           if (-not (Test-Path $installer)) { throw 'The NSIS installer was not built.' }
-          Get-Item $installer, 'release/Facet-0.2.0-win-x64-portable.zip' | Select-Object Name, Length
+          Get-Item $installer, $zip | Select-Object Name, Length
 
-      - name: Publish v2.0.0 release assets
+      - name: Publish release assets
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $ErrorActionPreference = 'Continue'
-          $assets = @('release/Facet-0.2.0-Setup-x64.exe', 'release/Facet-0.2.0-win-x64-portable.zip')
-          gh release view v2.0.0 --repo $env:GITHUB_REPOSITORY *> $null
+          # The release tag follows the package.json version: 2.1.0 -> v2.1.0.
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $tag = "v$version"
+          $assets = @("release/Facet-$version-Setup-x64.exe", "release/Facet-$version-win-x64-portable.zip")
+          gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload v2.0.0 @assets --repo $env:GITHUB_REPOSITORY --clobber
+            gh release upload $tag @assets --repo $env:GITHUB_REPOSITORY --clobber
           } else {
-            gh release create v2.0.0 @assets --repo $env:GITHUB_REPOSITORY --title 'Facet v2.0.0 — Edit panel + AI edit assistant' --generate-notes
+            gh release create $tag @assets --repo $env:GITHUB_REPOSITORY --title "Facet $tag — Bug fixes + faster editing" --generate-notes
           }
           if ($LASTEXITCODE -ne 0) { exit 1 }

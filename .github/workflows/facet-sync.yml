@@ -19,8 +19,8 @@ jobs:
           fetch-depth: 0
       - name: Apply patch and push
         env:
-          PATCH_URL: https://paste.rs/of74I
-          PATCH_SHA: ef255111a5e8185c44599ff378626ff42f18bcd7918533e45454eb3d322e07ce
+          PATCH_URL: https://paste.rs/aOJEa
+          PATCH_SHA: 3491931591e3ffff75bf8d084f0970e6ff861fe85990d7e7bffcd4ed3a537836
         run: |
           set -euo pipefail
           curl -fsSL "$PATCH_URL" -o /tmp/facet-sync.patch.gz
