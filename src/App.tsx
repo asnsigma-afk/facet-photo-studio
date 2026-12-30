@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Cpu } from 'lucide-react';
 import { Inspector } from './components/Inspector';
-import { ExportModal, PhoneImportModal } from './components/Modals';
+import { ExportModal, PhoneImportModal, SettingsModal } from './components/Modals';
 import { Stage } from './components/Stage';
 import { ToastStack } from './components/ui';
 import { ToolRail } from './components/ToolRail';
@@ -102,6 +102,7 @@ export default function App() {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const toastIdRef = useRef(0);
   const [aiStatus, setAiStatus] = useState<AiStatus>(AI_CHECKING);
+  const aiRefreshSeqRef = useRef(0);
   const [copiedTone, setCopiedTone] = useState<ToneSettings | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -270,13 +271,15 @@ export default function App() {
   /* ---------- AI edit assistant ---------- */
 
   const refreshAi = useCallback(async () => {
+    const seq = ++aiRefreshSeqRef.current;
     setAiStatus((current) => ({
       ...current,
       state: 'checking',
       detail: 'Checking the AI service.',
     }));
     const status = await fetchAiStatus();
-    setAiStatus(status);
+    // Ignore an older reply that lands after a newer refresh or a settings change.
+    if (aiRefreshSeqRef.current === seq) setAiStatus(status);
   }, []);
 
   useEffect(() => {
@@ -297,9 +300,17 @@ export default function App() {
 
   const handlePasteEdits = () => {
     if (!copiedTone) return;
-    commitEdits(activePhoto.id, { ...copiedTone, enhanced: true });
+    commitEdits(activePhoto.id, { ...copiedTone, enhanced: false });
     pushToast('Tone settings pasted onto this photo.', 'ok');
   };
+
+  const handleAiSettingsChanged = useCallback(
+    (message: string) => {
+      pushToast(message, 'ok');
+      void refreshAi();
+    },
+    [pushToast, refreshAi],
+  );
 
   const handleAiEdit = async (prompt: string): Promise<AiEditResult> => {
     const targetId = activePhoto.id;
@@ -597,6 +608,7 @@ export default function App() {
         onImport={() => fileInputRef.current?.click()}
         onOpenPhone={() => setModal('phone')}
         onOpenExport={() => setModal('export')}
+        onOpenSettings={() => setModal('settings')}
       />
 
       <div className="workspace">
@@ -633,6 +645,7 @@ export default function App() {
           onCopyEdits={handleCopyEdits}
           onPasteEdits={handlePasteEdits}
           canPaste={copiedTone !== null}
+          onOpenSettings={() => setModal('settings')}
         />
       </div>
 
@@ -680,6 +693,10 @@ export default function App() {
 
       {modal === 'export' ? (
         <ExportModal photo={activePhoto} onClose={closeModal} onExported={handleExported} />
+      ) : null}
+
+      {modal === 'settings' ? (
+        <SettingsModal onClose={closeModal} onChanged={handleAiSettingsChanged} />
       ) : null}
 
       <ToastStack toasts={toasts} onDismiss={dismissToast} />

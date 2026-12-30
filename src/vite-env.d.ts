@@ -10,6 +10,11 @@ interface Window {
     ai: {
       status: () => Promise<import('./lib/ai').AiStatus>;
       edit: (payload: import('./lib/ai').AiEditPayload) => Promise<import('./lib/ai').AiEditResult>;
+      settings: () => Promise<import('./lib/ai').AiSettings>;
+      saveSettings: (
+        input: import('./lib/ai').AiSettingsInput,
+      ) => Promise<import('./lib/ai').AiSettingsResult>;
+      clearSettings: () => Promise<import('./lib/ai').AiSettingsResult>;
     };
   };
 }

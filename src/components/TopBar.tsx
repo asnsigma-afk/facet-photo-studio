@@ -1,4 +1,4 @@
-import { Download, FolderOpen, Redo2, Smartphone, Undo2 } from 'lucide-react';
+import { Download, FolderOpen, Redo2, Settings, Smartphone, Undo2 } from 'lucide-react';
 import { BrandMark } from './ui';
 
 interface TopBarProps {
@@ -10,6 +10,7 @@ interface TopBarProps {
   onImport: () => void;
   onOpenPhone: () => void;
   onOpenExport: () => void;
+  onOpenSettings: () => void;
 }
 
 export function TopBar({
@@ -21,6 +22,7 @@ export function TopBar({
   onImport,
   onOpenPhone,
   onOpenExport,
+  onOpenSettings,
 }: TopBarProps) {
   return (
     <header className="topbar">
@@ -62,6 +64,15 @@ export function TopBar({
       </div>
 
       <div className="top-actions">
+        <button
+          type="button"
+          className="btn btn-ghost btn-icon"
+          onClick={onOpenSettings}
+          aria-label="AI settings"
+          title="AI settings"
+        >
+          <Settings size={16} />
+        </button>
         <button type="button" className="btn btn-ghost import-btn" onClick={onImport}>
           <FolderOpen size={15} aria-hidden="true" />
           <span>Import</span>

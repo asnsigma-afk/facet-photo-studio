@@ -11,3 +11,5 @@ release
 *.env
 screens/
 .DS_Store
+.facet-ai.json
+.facet-ai.json.tmp

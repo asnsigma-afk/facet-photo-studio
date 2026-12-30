@@ -3,8 +3,10 @@ const fsSync = require('node:fs');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const llm = require('./llm.cjs');
+const aiStore = require('./ai-store.cjs');
 
 const isDev = process.argv.includes('--dev');
+const aiSettingsFile = () => path.join(app.getPath('userData'), 'facet-ai.json');
 
 /**
  * Loads optional runtime settings from facet.env in the app's user-data folder.
@@ -93,7 +95,7 @@ ipcMain.handle('facet:save-image', async (event, data, suggestedName) => {
 
 ipcMain.handle('facet:ai-status', async () => {
   try {
-    return await llm.getStatus();
+    return await llm.getStatus(aiStore.resolveEnv(aiSettingsFile()));
   } catch {
     return {
       state: 'error',
@@ -114,13 +116,33 @@ ipcMain.handle('facet:ai-edit', async (_event, payload) => {
       payload.current && typeof payload.current === 'object' && !Array.isArray(payload.current)
         ? payload.current
         : {};
-    return await llm.generateEdit({ prompt, current });
+    return await llm.generateEdit({ prompt, current }, aiStore.resolveEnv(aiSettingsFile()));
   } catch {
     return {
       ok: false,
       code: 'provider_error',
       error: 'The AI request could not be finished. Local editing still works.',
     };
+  }
+});
+
+ipcMain.handle('facet:ai-settings-get', async () => {
+  return aiStore.publicSettings(aiSettingsFile());
+});
+
+ipcMain.handle('facet:ai-settings-save', async (_event, payload) => {
+  try {
+    return aiStore.saveSettings(aiSettingsFile(), payload);
+  } catch {
+    return { ok: false, code: 'write_failed', error: 'AI settings could not be saved on this PC.' };
+  }
+});
+
+ipcMain.handle('facet:ai-settings-clear', async () => {
+  try {
+    return aiStore.clearSettings(aiSettingsFile());
+  } catch {
+    return { ok: false, code: 'clear_failed', error: 'Saved AI settings could not be cleared.' };
   }
 });
 

@@ -46,6 +46,7 @@ interface InspectorProps {
   onCopyEdits: () => void;
   onPasteEdits: () => void;
   canPaste: boolean;
+  onOpenSettings: () => void;
 }
 
 function firstName(name: string): string {
@@ -108,6 +109,7 @@ export function Inspector({
   onCopyEdits,
   onPasteEdits,
   canPaste,
+  onOpenSettings,
 }: InspectorProps) {
   const definition = TOOLS.find((item) => item.id === tool) ?? TOOLS[0];
   const editAiTone: 'local' | 'placeholder' | 'ai' =
@@ -200,8 +202,9 @@ export function Inspector({
                 signed: true,
               })}
               {slider('Color', edits.vibrance, (value) => onEdit({ vibrance: value }), {
-                min: 0,
+                min: -100,
                 max: 100,
+                signed: true,
               })}
             </Section>
 
@@ -604,6 +607,7 @@ export function Inspector({
               onCopyEdits={onCopyEdits}
               onPasteEdits={onPasteEdits}
               canPaste={canPaste}
+              onOpenSettings={onOpenSettings}
             />
           </>
         ) : null}

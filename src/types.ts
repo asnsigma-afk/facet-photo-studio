@@ -48,7 +48,7 @@ export interface HistogramData {
 export type ExportFormat = 'jpeg' | 'png' | 'webp';
 export type ExportResolution = 'original' | '4k' | '2x';
 
-export type ModalId = 'phone' | 'export' | null;
+export type ModalId = 'phone' | 'export' | 'settings' | null;
 
 export interface ToastMessage {
   id: number;

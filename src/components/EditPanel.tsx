@@ -7,6 +7,7 @@ import {
   Info,
   RefreshCw,
   RotateCcw,
+  Settings,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
@@ -32,6 +33,7 @@ interface EditPanelProps {
   onCopyEdits: () => void;
   onPasteEdits: () => void;
   canPaste: boolean;
+  onOpenSettings: () => void;
 }
 
 const TONE_CONTROLS = [
@@ -69,6 +71,7 @@ export function EditPanel({
   onCopyEdits,
   onPasteEdits,
   canPaste,
+  onOpenSettings,
 }: EditPanelProps) {
   const [tab, setTab] = useState<'manual' | 'ai'>('manual');
   const [prompt, setPrompt] = useState('');
@@ -369,20 +372,31 @@ export function EditPanel({
                 <span className="ai-status-model">{aiStatus.model}</span>
               ) : null}
             </div>
-            <button
-              type="button"
-              className="ai-refresh"
-              onClick={onRefreshAi}
-              disabled={aiState === 'checking'}
-              aria-label="Refresh AI status"
-              title="Refresh AI status"
-            >
-              <RefreshCw
-                size={13}
-                className={aiState === 'checking' ? 'spinning' : ''}
-                aria-hidden="true"
-              />
-            </button>
+            <div className="ai-status-actions">
+              <button
+                type="button"
+                className="ai-refresh"
+                onClick={onOpenSettings}
+                aria-label="Open AI settings"
+                title="AI settings"
+              >
+                <Settings size={13} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="ai-refresh"
+                onClick={onRefreshAi}
+                disabled={aiState === 'checking'}
+                aria-label="Refresh AI status"
+                title="Refresh AI status"
+              >
+                <RefreshCw
+                  size={13}
+                  className={aiState === 'checking' ? 'spinning' : ''}
+                  aria-hidden="true"
+                />
+              </button>
+            </div>
           </div>
 
           <label className="ai-prompt-label" htmlFor="ai-edit-prompt">

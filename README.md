@@ -10,6 +10,7 @@ Facet is a free, open-source AI photo editor for Windows 11. It pairs a warm, lo
   - **Manual:** live histogram, six look presets, five tone controls, an Edit stack that lets you remove single adjustments, copy/paste settings between photos, reset, and auto enhance.
   - **AI assist:** describe the change in plain words, pick an example prompt, then apply the result with one click. You can fine-tune the result in Manual.
 - **AI edit assistant** — connected to any OpenAI-compatible chat provider through project secrets. The model returns careful global tone values (exposure, contrast, warmth, vibrance, sharpness), never image content. Your photo is **not** sent to the AI service.
+- **AI settings panel** — change the API base URL, API key, and model in the app. All AI tools share the same saved connection.
 - **Security** — the API key is read only by the Electron main process or the Vite dev server. The browser and renderer never receive the key, and the key is never bundled into the app, logged, or committed.
 - **UI polish** — live AI status in the header and status bar, AI result cards, smoother look tiles, edit chips, updated v2 labels, and better small-screen behavior.
 
@@ -36,8 +37,9 @@ Facet reads these environment variables:
 
 Never put real values in source files or commits. Choose one of these safe places:
 
-1. **Project secrets / environment** — set the names above in your project settings or shell. `npm run dev` and the Electron app read them at runtime.
-2. **Desktop env file** — the packaged app also reads optional values from `%APPDATA%\Facet\facet.env`. Copy `.env.example` there and fill in your own values. Environment variables take priority over this file.
+1. **In-app AI settings panel** — open the gear button in the top bar (or the gear in the Edit panel's AI card), enter the API base URL, API key, and optional model, then save. Every AI tool uses this connection. Values are stored on this PC only: `%APPDATA%\Facet\facet-ai.json` in the desktop app, or `.facet-ai.json` on the local dev server. Saved values take priority over environment variables. The key is never shown again or sent to the renderer.
+2. **Project secrets / environment** — set the names above in your project settings or shell. `npm run dev` and the Electron app read them at runtime.
+3. **Desktop env file** — the packaged app also reads optional values from `%APPDATA%\Facet\facet.env`. Copy `.env.example` there and fill in your own values. Environment variables take priority over this file.
 
 The AI bridge calls `GET <base>/models` to check the connection and `POST <base>/chat/completions` to plan an edit. If the gateway is offline or not configured, Facet keeps working as a local editor and shows the AI status clearly in the Edit panel, header, and status bar.
 

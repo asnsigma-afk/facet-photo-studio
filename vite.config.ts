@@ -1,11 +1,15 @@
 import { createRequire } from 'node:module';
+import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 
 const require = createRequire(import.meta.url);
-// Shared with the Electron main process. Reads provider settings from env only.
+// Shared with the Electron main process. Settings come from the local store,
+// with environment variables as the fallback.
 const llm = require('./electron/llm.cjs');
+const aiStore = require('./electron/ai-store.cjs');
+const aiSettingsFile = path.resolve(process.cwd(), '.facet-ai.json');
 
 type Next = () => void;
 type Middleware = (req: IncomingMessage, res: ServerResponse, next: Next) => void;
@@ -58,13 +62,43 @@ const STATUS_BY_CODE: Record<string, number> = {
 };
 
 function installAiRoutes(host: MiddlewareHost) {
+  host.use('/api/ai/settings', (req, res) => {
+    if (req.method === 'GET') {
+      sendJson(res, 200, aiStore.publicSettings(aiSettingsFile));
+      return;
+    }
+    if (req.method === 'DELETE') {
+      sendJson(res, 200, aiStore.clearSettings(aiSettingsFile));
+      return;
+    }
+    if (req.method !== 'POST') {
+      sendJson(res, 405, { ok: false, error: 'Method not allowed.' });
+      return;
+    }
+    void (async () => {
+      try {
+        const body = await readJsonBody(req);
+        const result = aiStore.saveSettings(aiSettingsFile, body);
+        sendJson(res, result.ok ? 200 : 400, result);
+      } catch (error) {
+        const tooLarge = error instanceof Error && error.message === 'too_large';
+        sendJson(res, tooLarge ? 413 : 400, {
+          ok: false,
+          error: tooLarge
+            ? 'The request is too large.'
+            : 'The settings request could not be read.',
+        });
+      }
+    })();
+  });
+
   host.use('/api/ai/status', (req, res) => {
     if (req.method !== 'GET') {
       sendJson(res, 405, { error: 'Method not allowed.' });
       return;
     }
     llm
-      .getStatus()
+      .getStatus(aiStore.resolveEnv(aiSettingsFile))
       .then((status: unknown) => sendJson(res, 200, status))
       .catch(() => sendJson(res, 500, { state: 'error', detail: 'The AI status check failed.' }));
   });
@@ -82,7 +116,10 @@ function installAiRoutes(host: MiddlewareHost) {
           body.current && typeof body.current === 'object' && !Array.isArray(body.current)
             ? body.current
             : {};
-        const result = await llm.generateEdit({ prompt, current });
+        const result = await llm.generateEdit(
+          { prompt, current },
+          aiStore.resolveEnv(aiSettingsFile),
+        );
         const status = result.ok ? 200 : STATUS_BY_CODE[String(result.code)] || 502;
         sendJson(res, status, result);
       } catch (error) {
