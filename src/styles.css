@@ -297,7 +297,7 @@ img {
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  padding: 11px 2px 9px;
+  padding: 8px 2px 7px;
   border-radius: 10px;
   border: 1px solid transparent;
   background: transparent;
@@ -553,6 +553,24 @@ img {
 
 .photo-after {
   z-index: 1;
+}
+
+.photo-crop-window {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+}
+
+.photo-crop-transform {
+  position: absolute;
+}
+
+.photo-crop-transform .photo-after {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
 }
 
 .photo-overlay {
@@ -1079,13 +1097,13 @@ img {
   flex: none;
 }
 
-.status-pill.placeholder {
+.status-pill.hybrid {
   color: #e9c497;
   border-color: rgba(242, 166, 90, 0.26);
   background: rgba(242, 166, 90, 0.08);
 }
 
-.status-pill.placeholder .dot {
+.status-pill.hybrid .dot {
   background: var(--accent);
 }
 
@@ -1936,7 +1954,70 @@ img {
 }
 
 .phone-modal {
-  width: min(100%, 880px);
+  width: min(100%, 620px);
+}
+
+.phone-live {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--ink);
+}
+
+.phone-wait {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.phone-url-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.phone-url-input {
+  flex: 1 1 220px;
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+
+.phone-live-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.phone-live-row .pair-code {
+  margin-bottom: 0;
+}
+
+.pair-status.live {
+  color: #c8dcb8;
+}
+
+.pair-status.live .dot {
+  background: var(--moss);
+  box-shadow: 0 0 0 3px rgba(166, 184, 154, 0.16);
+}
+
+.phone-steps {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--muted);
 }
 
 .export-modal {
@@ -2880,6 +2961,125 @@ img {
 
 .edit-manual .action-hint {
   margin-top: 10px;
+}
+
+.preset-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.preset-grid.two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.preset-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 10px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--muted);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 0.16s ease,
+    color 0.16s ease,
+    background 0.16s ease;
+}
+
+.preset-tile:hover {
+  color: var(--bone);
+  border-color: rgba(242, 166, 90, 0.4);
+}
+
+.preset-tile.active {
+  color: var(--bone);
+  border-color: rgba(242, 166, 90, 0.65);
+  background: rgba(242, 166, 90, 0.1);
+}
+
+.preset-tile.sky {
+  overflow: hidden;
+  padding-top: 8px;
+}
+
+.preset-swatch {
+  display: block;
+  width: 100%;
+  height: 34px;
+  border-radius: 6px;
+  margin-bottom: 4px;
+}
+
+.preset-name {
+  font-size: 11.5px;
+  font-weight: 650;
+  color: inherit;
+  line-height: 1.25;
+}
+
+.preset-note {
+  font-size: 10px;
+  line-height: 1.35;
+  color: var(--faint);
+}
+
+.crop-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.crop-preset {
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line, rgba(244, 239, 229, 0.12));
+  background: transparent;
+  color: var(--muted, rgba(244, 239, 229, 0.62));
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  transition:
+    border-color 0.16s ease,
+    color 0.16s ease,
+    background 0.16s ease;
+}
+
+.crop-preset:hover {
+  color: var(--bone);
+  border-color: rgba(242, 166, 90, 0.45);
+}
+
+.crop-preset.active {
+  color: #1a130a;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.crop-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 2px;
+}
+
+.crop-actions .btn.is-active {
+  color: #f6d7b3;
+  border-color: rgba(242, 166, 90, 0.42);
+  background: rgba(242, 166, 90, 0.1);
+}
+
+.control.is-disabled {
+  opacity: 0.45;
+}
+
+.range:disabled {
+  cursor: not-allowed;
 }
 
 /* ---------- AI edit assistant ---------- */

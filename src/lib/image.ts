@@ -74,15 +74,16 @@ export function hasVisibleEdits(edits: Edits): boolean {
 /** True when a tool result image is currently shown for this photo. */
 export function hasToolResult(edits: Edits): boolean {
   return Boolean(
-    edits.restored || edits.upscaled || edits.faceSwapPreview || edits.bgPreset !== 'original',
+    edits.restored ||
+      edits.upscaled ||
+      edits.faceSwapPreview ||
+      edits.bgPreset !== 'original' ||
+      edits.effect,
   );
 }
 
 export function resultSource(photo: Photo, includeEdits: boolean): string {
-  if (includeEdits) {
-    if (photo.aiSrc && hasToolResult(photo.edits)) return photo.aiSrc;
-    if (photo.edits.restored && photo.restoredSrc) return photo.restoredSrc;
-  }
+  if (includeEdits && photo.aiSrc && hasToolResult(photo.edits)) return photo.aiSrc;
   return photo.src;
 }
 
@@ -227,6 +228,29 @@ export interface TargetSize {
   height: number;
 }
 
+export interface CropRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** Reads the crop rectangle. Missing or invalid values fall back to full frame. */
+export function getCrop(edits: Edits): CropRect {
+  const rawW = Number.isFinite(edits.cropW) ? edits.cropW : 1;
+  const rawH = Number.isFinite(edits.cropH) ? edits.cropH : 1;
+  const w = clamp(rawW, 0.05, 1);
+  const h = clamp(rawH, 0.05, 1);
+  const x = clamp(Number.isFinite(edits.cropX) ? edits.cropX : 0, 0, 1 - w);
+  const y = clamp(Number.isFinite(edits.cropY) ? edits.cropY : 0, 0, 1 - h);
+  return { x, y, w, h };
+}
+
+export function hasCrop(edits: Edits): boolean {
+  const crop = getCrop(edits);
+  return crop.x > 0.0005 || crop.y > 0.0005 || crop.w < 0.9995 || crop.h < 0.9995;
+}
+
 const MAX_LONG_EDGE = 6144;
 
 export function targetDimensions(
@@ -248,6 +272,14 @@ export function targetDimensions(
     width: Math.max(1, Math.round(width * scale)),
     height: Math.max(1, Math.round(height * scale)),
   };
+}
+
+/** Output size after the crop, then the export resolution scale. */
+export function photoDimensions(photo: Photo, resolution: ExportResolution): TargetSize {
+  const crop = getCrop(photo.edits);
+  const baseW = Math.max(1, Math.round(photo.width * crop.w));
+  const baseH = Math.max(1, Math.round(photo.height * crop.h));
+  return targetDimensions(baseW, baseH, resolution);
 }
 
 const MIME: Record<ExportFormat, string> = {
@@ -320,7 +352,13 @@ function slugify(value: string): string {
 export async function renderExport(photo: Photo, options: RenderOptions): Promise<RenderResult> {
   const src = resultSource(photo, options.includeEdits);
   const image = await loadImage(src);
-  const { width, height } = targetDimensions(photo.width, photo.height, options.resolution);
+  const editable = options.includeEdits;
+  const imageW = image.naturalWidth || photo.width;
+  const imageH = image.naturalHeight || photo.height;
+  const crop = editable ? getCrop(photo.edits) : { x: 0, y: 0, w: 1, h: 1 };
+  const baseW = Math.max(1, Math.round(photo.width * crop.w));
+  const baseH = Math.max(1, Math.round(photo.height * crop.h));
+  const { width, height } = targetDimensions(baseW, baseH, options.resolution);
 
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -336,9 +374,19 @@ export async function renderExport(photo: Photo, options: RenderOptions): Promis
     ctx.fillRect(0, 0, width, height);
   }
 
-  const editable = options.includeEdits;
+  const sx = crop.x * imageW;
+  const sy = crop.y * imageH;
+  const sw = Math.max(1, crop.w * imageW);
+  const sh = Math.max(1, crop.h * imageH);
+
+  ctx.save();
   if (editable) ctx.filter = buildCssFilter(photo.edits);
-  ctx.drawImage(image, 0, 0, width, height);
+  if (editable && photo.edits.flipH) {
+    ctx.translate(width, 0);
+    ctx.scale(-1, 1);
+  }
+  ctx.drawImage(image, sx, sy, sw, sh, 0, 0, width, height);
+  ctx.restore();
   ctx.filter = 'none';
 
   if (editable && photo.edits.sharpen > 0) {

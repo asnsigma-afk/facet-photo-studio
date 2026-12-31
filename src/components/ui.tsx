@@ -27,6 +27,9 @@ interface RangeControlProps {
   step?: number;
   signed?: boolean;
   unit?: string;
+  disabled?: boolean;
+  /** When set, double-clicking the control resets to this value. */
+  resetValue?: number;
 }
 
 export function RangeControl({
@@ -40,6 +43,8 @@ export function RangeControl({
   step = 1,
   signed = false,
   unit = '',
+  disabled = false,
+  resetValue,
 }: RangeControlProps) {
   const id = useId();
   const pct = Math.min(100, Math.max(0, ((value - min) / (max - min)) * 100));
@@ -85,8 +90,21 @@ export function RangeControl({
     onEnd?.();
   };
 
+  const canReset = resetValue !== undefined && !disabled;
+  const reset = () => {
+    if (!canReset || resetValue === undefined) return;
+    flush();
+    onBegin?.();
+    onChangeRef.current(resetValue);
+    onEnd?.();
+  };
+
   return (
-    <div className="control">
+    <div
+      className={`control ${disabled ? 'is-disabled' : ''}`}
+      title={canReset ? 'Double-click to reset' : undefined}
+      onDoubleClick={canReset ? reset : undefined}
+    >
       <div className="control-head">
         <label className="control-label" htmlFor={id}>
           {label}
@@ -105,6 +123,7 @@ export function RangeControl({
         max={max}
         step={step}
         value={value}
+        disabled={disabled}
         aria-label={label}
         style={{ '--fill': `${pct}%` } as CSSProperties}
         onChange={(event) => queue(Number(event.target.value))}
@@ -162,12 +181,12 @@ export function StatusPill({
   tone,
   children,
 }: {
-  tone: 'local' | 'placeholder' | 'ai';
+  tone: 'local' | 'ai' | 'hybrid';
   children: ReactNode;
 }) {
   return (
     <span
-      className={`status-pill ${tone === 'placeholder' ? 'placeholder' : tone === 'ai' ? 'ai' : ''}`}
+      className={`status-pill ${tone === 'ai' ? 'ai' : tone === 'hybrid' ? 'hybrid' : ''}`}
     >
       <span className="dot" aria-hidden="true" />
       {children}

@@ -12,4 +12,9 @@ contextBridge.exposeInMainWorld('facet', {
     saveSettings: (input) => ipcRenderer.invoke('facet:ai-settings-save', input),
     clearSettings: () => ipcRenderer.invoke('facet:ai-settings-clear'),
   },
+  phone: {
+    start: () => ipcRenderer.invoke('facet:phone-start'),
+    poll: (code) => ipcRenderer.invoke('facet:phone-poll', code),
+    stop: (code) => ipcRenderer.invoke('facet:phone-stop', code),
+  },
 });

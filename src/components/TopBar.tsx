@@ -36,7 +36,7 @@ export const TopBar = memo(function TopBar({
 
       <div className="project-meta">
         <span className="project-name">{projectName}</span>
-        <span className="project-sub">v2 workspace · on-device edits + AI assist</span>
+        <span className="project-sub">v2.2 workspace · on-device edits + full AI toolkit</span>
       </div>
 
       <div className="topbar-spacer" />

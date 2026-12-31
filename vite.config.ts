@@ -9,6 +9,7 @@ const require = createRequire(import.meta.url);
 // with environment variables as the fallback.
 const llm = require('./electron/llm.cjs');
 const aiStore = require('./electron/ai-store.cjs');
+const { createPhoneRelay } = require('./electron/phone-relay.cjs');
 const aiSettingsFile = path.resolve(process.cwd(), '.facet-ai.json');
 
 type Next = () => void;
@@ -66,6 +67,26 @@ const STATUS_BY_CODE: Record<string, number> = {
 const PHOTO_BODY_LIMIT = 16 * 1024 * 1024;
 
 function installAiRoutes(host: MiddlewareHost) {
+  const phoneRelay = createPhoneRelay();
+  const originForRequest = (req: IncomingMessage) => {
+    const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+    const socket = req.socket as unknown as { encrypted?: boolean };
+    const proto = forwardedProto || (socket && socket.encrypted ? 'https' : 'http');
+    const hostName = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost')
+      .split(',')[0]
+      .trim();
+    return `${proto}://${hostName}`;
+  };
+  host.use('/', (req, res, next) => {
+    const url = req.url || '';
+    const route = url.split('?')[0];
+    if (route === '/phone' || route.startsWith('/api/phone/')) {
+      void phoneRelay.handle(req, res, next, originForRequest);
+      return;
+    }
+    next();
+  });
+
   host.use('/api/ai/settings', (req, res) => {
     if (req.method === 'GET') {
       sendJson(res, 200, aiStore.publicSettings(aiSettingsFile));
