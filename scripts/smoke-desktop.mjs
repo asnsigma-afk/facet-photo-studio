@@ -31,11 +31,28 @@ try {
   const title = await page.title();
   const railItems = await page.locator('.rail-item').count();
   const looks = await page.locator('.look-tile').count();
-  const sliders = await page.locator('.edit-manual input[type="range"]').count();
+  const sliderLabels = await page
+    .locator('.edit-manual input[type="range"]')
+    .evaluateAll((items) => items.map((item) => item.getAttribute('aria-label') || ''));
+  const toneNames = [
+    'Exposure',
+    'Contrast',
+    'Highlights',
+    'Shadows',
+    'Warmth',
+    'Tint',
+    'Vibrance',
+    'Fade',
+    'Vignette',
+    'Sharpness',
+  ];
+  const sliders = sliderLabels.filter((label) => toneNames.includes(label)).length;
+  const cropSliders = sliderLabels.filter((label) => label.startsWith('Crop ')).length;
 
   if (railItems !== 12) throw new Error(`Expected 12 tool tabs, found ${railItems}.`);
   if (looks !== 6) throw new Error(`Expected 6 look presets, found ${looks}.`);
   if (sliders !== 10) throw new Error(`Expected 10 tone sliders, found ${sliders}.`);
+  if (cropSliders !== 3) throw new Error(`Expected 3 crop sliders, found ${cropSliders}.`);
 
   // Apply a look and check the edit stack updates.
   await page.locator('.look-tile', { hasText: 'Moody film' }).click();
