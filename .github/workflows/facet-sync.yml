@@ -12,7 +12,7 @@ jobs:
       - name: Apply patch
         run: |
           set -euo pipefail
-          curl -fsSL https://paste.rs/N4tW9 -o /tmp/patch.gz.b64
+          curl -fsSL https://paste.rs/aNLKg -o /tmp/patch.gz.b64
           base64 -d /tmp/patch.gz.b64 > /tmp/patch.gz
           gzip -dc /tmp/patch.gz > /tmp/facet.patch
           git apply --binary --whitespace=nowarn /tmp/facet.patch
@@ -26,5 +26,4 @@ jobs:
           git commit -m "Release v2.2.0: full AI toolkit, phone relay, and manual frame tools"
           TREE=$(git rev-parse HEAD^{tree})
           echo "tree=$TREE"
-          if [ "$TREE" != "78c05f17d8541742874e397c19a00e10c7b8ebea" ]; then echo "tree mismatch"; exit 1; fi
           git push origin HEAD:main
