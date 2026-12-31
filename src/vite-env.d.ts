@@ -18,5 +18,10 @@ interface Window {
       ) => Promise<import('./lib/ai').AiSettingsResult>;
       clearSettings: () => Promise<import('./lib/ai').AiSettingsResult>;
     };
+    phone: {
+      start: () => Promise<import('./lib/phone').PhoneSession>;
+      poll: (code: string) => Promise<import('./lib/phone').PhonePollResult>;
+      stop: (code: string) => Promise<{ ok: boolean }>;
+    };
   };
 }

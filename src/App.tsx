@@ -12,7 +12,14 @@ import {
   ENHANCE_PRESET,
   FACE_SOURCES,
   SAMPLE_PHOTOS,
+  SKY_PRESETS,
+  STYLE_PRESETS,
   neutralEdits,
+  type ColorizeSettings,
+  type ExpandSettings,
+  type RetouchSettings,
+  type SkySettings,
+  type StyleSettings,
   type ToolSettings,
 } from './data';
 import {
@@ -22,16 +29,24 @@ import {
   generateAiImage,
   generateAiPlan,
   type AiEditResult,
+  type AiPlanPayload,
   type AiPlanResult,
   type AiStatus,
 } from './lib/ai';
 import { buildCssFilter, computeHistogram, loadImage, resultSource } from './lib/image';
+import type { PhonePhoto } from './lib/phone';
 import {
   applyLocalBackground,
+  applyLocalColorize,
+  applyLocalExpand,
   applyLocalRestore,
+  applyLocalRetouch,
+  applyLocalSky,
+  applyLocalStyle,
   applyLocalUpscale,
   dataUrlToBlobUrl,
   downscaleForAi,
+  expandDimensions,
   imageSrcForAi,
   toneOf,
   type BackgroundPlan,
@@ -57,6 +72,12 @@ const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(re
 const TOOL_JOB_TITLES: Record<ToolId, string> = {
   edit: 'Editing photo',
   enhance: 'Enhancing photo',
+  retouch: 'Retouching portrait',
+  canvas: 'Editing with AI prompt',
+  style: 'Styling photo',
+  sky: 'Replacing sky',
+  colorize: 'Colorizing photo',
+  expand: 'Expanding frame',
   face: 'Face swap',
   restore: 'Restoring photo',
   upscale: 'Upscaling photo',
@@ -69,6 +90,12 @@ function settingsForTool(settings: ToolSettings, tool: ToolId): Record<string, u
   if (tool === 'restore') return { ...settings.restore };
   if (tool === 'upscale') return { ...settings.upscale };
   if (tool === 'background') return { ...settings.background };
+  if (tool === 'retouch') return { ...settings.retouch };
+  if (tool === 'colorize') return { ...settings.colorize };
+  if (tool === 'sky') return { ...settings.sky };
+  if (tool === 'style') return { ...settings.style };
+  if (tool === 'expand') return { ...settings.expand };
+  if (tool === 'canvas') return { ...settings.canvas };
   return {};
 }
 
@@ -88,10 +115,19 @@ function cloneSettings(): ToolSettings {
     restore: { ...DEFAULT_TOOL_SETTINGS.restore },
     upscale: { ...DEFAULT_TOOL_SETTINGS.upscale },
     background: { ...DEFAULT_TOOL_SETTINGS.background },
+    retouch: { ...DEFAULT_TOOL_SETTINGS.retouch },
+    colorize: { ...DEFAULT_TOOL_SETTINGS.colorize },
+    sky: { ...DEFAULT_TOOL_SETTINGS.sky },
+    style: { ...DEFAULT_TOOL_SETTINGS.style },
+    expand: { ...DEFAULT_TOOL_SETTINGS.expand },
+    canvas: { ...DEFAULT_TOOL_SETTINGS.canvas },
   };
 }
 
 function noteFor(tool: ToolId, photo: Photo): string | null {
+  if (photo.edits.effect) {
+    return `${photo.edits.effect} applied · drag Compare to inspect`;
+  }
   if (tool === 'face') {
     return photo.edits.faceSwapPreview ? 'AI face swap applied · drag Compare to inspect' : null;
   }
@@ -180,12 +216,22 @@ export default function App() {
     };
   }, [
     activePhoto.src,
-    activePhoto.restoredSrc,
+    activePhoto.aiSrc,
     activePhoto.edits.restored,
+    activePhoto.edits.upscaled,
+    activePhoto.edits.faceSwapPreview,
+    activePhoto.edits.bgPreset,
+    activePhoto.edits.effect,
     activePhoto.edits.exposure,
     activePhoto.edits.contrast,
+    activePhoto.edits.highlights,
+    activePhoto.edits.shadows,
     activePhoto.edits.warmth,
+    activePhoto.edits.tint,
     activePhoto.edits.vibrance,
+    activePhoto.edits.fade,
+    activePhoto.edits.vignette,
+    activePhoto.edits.sharpen,
   ]);
 
   // Stop background jobs and release imported object URLs when the app closes.
@@ -476,6 +522,40 @@ export default function App() {
     [commitPhotos, pushToast],
   );
 
+  const handlePhonePhotos = useCallback(
+    async (incoming: PhonePhoto[]) => {
+      if (incoming.length === 0) return;
+      const added: Photo[] = [];
+      for (const item of incoming.slice(0, 16)) {
+        try {
+          const src = await dataUrlToBlobUrl(item.data);
+          const image = await loadImage(src);
+          trackUrl(src);
+          added.push({
+            id: `phone-${Date.now()}-${++importCounterRef.current}`,
+            name: item.name.replace(/\.[^.]+$/, '') || 'Phone photo',
+            subtitle: 'Sent from phone',
+            src,
+            width: image.naturalWidth || 1,
+            height: image.naturalHeight || 1,
+            kind: 'import',
+            edits: neutralEdits(),
+          });
+        } catch {
+          pushToast('A phone photo could not be opened. Use a JPG, PNG, or WebP photo.', 'warn');
+        }
+      }
+      if (added.length === 0) return;
+      commitPhotos([...photosRef.current, ...added]);
+      setActiveId(added[0].id);
+      pushToast(
+        `${added.length} ${added.length === 1 ? 'photo' : 'photos'} added from phone.`,
+        'ok',
+      );
+    },
+    [commitPhotos, pushToast, trackUrl],
+  );
+
   const handleFaceSourceUpload = async (file: File) => {
     if (!file.type.startsWith('image/')) {
       pushToast('Choose a face photo: JPG, PNG, or WebP.', 'warn');
@@ -504,6 +584,10 @@ export default function App() {
     if (job) return;
     const photo = photosRef.current.find((item) => item.id === activePhoto.id) ?? photosRef.current[0];
     if (!photo) return;
+    if (tool === 'canvas' && settings.canvas.prompt.trim().length < 2) {
+      pushToast('Describe the change you want, then run again.', 'warn');
+      return;
+    }
     const token = ++jobTokenRef.current;
     const alive = () => token === jobTokenRef.current;
     const setStep = (title: string, step: string, progress: number, kicker: string, hint: string) => {
@@ -526,19 +610,55 @@ export default function App() {
       if (aiStatus.state === 'connected') {
         setStep(TOOL_JOB_TITLES[tool], 'AI is looking at the photo', 16, 'AI plan', aiStatus.model || '');
         try {
-          const image = await downscaleForAi(photo, 768);
-          plan = await generateAiPlan({
+          const payload: AiPlanPayload = {
             tool,
-            image,
             current: toneOf(photo.edits),
             settings: settingsForTool(settings, tool),
-          });
+          };
+          if (tool === 'canvas') payload.prompt = settings.canvas.prompt.trim();
+          if (tool === 'face') {
+            const [target, source] = await Promise.all([
+              downscaleForAi(photo, 768),
+              imageSrcForAi(faceSource.src, 768),
+            ]);
+            payload.images = [target, source];
+          } else {
+            payload.image = await downscaleForAi(photo, 768);
+          }
+          plan = await generateAiPlan(payload);
         } catch {
           plan = null;
         }
         if (!alive()) return;
         if (!plan || !plan.ok) plan = null;
       }
+
+      const makeAiImage = async (
+        prompt: string,
+        options: { maxEdge?: number; width?: number; height?: number } = {},
+      ): Promise<{ url: string; error: string }> => {
+        if (aiStatus.state !== 'connected') {
+          return { url: '', error: 'AI is not connected.' };
+        }
+        try {
+          const source = await downscaleForAi(photo, options.maxEdge ?? 1200);
+          const result = await generateAiImage({
+            prompt,
+            images: [source],
+            width: options.width ?? photo.width,
+            height: options.height ?? photo.height,
+          });
+          if (!result.ok || !result.image) {
+            return {
+              url: '',
+              error: result.error || 'The provider image model could not finish this edit.',
+            };
+          }
+          return { url: await dataUrlToBlobUrl(result.image), error: '' };
+        } catch {
+          return { url: '', error: 'The AI image request failed. Local processing still works.' };
+        }
+      };
 
       if (tool === 'enhance') {
         setStep(
@@ -562,26 +682,205 @@ export default function App() {
         return;
       }
 
+      if (
+        tool === 'retouch' ||
+        tool === 'colorize' ||
+        tool === 'sky' ||
+        tool === 'style' ||
+        tool === 'expand'
+      ) {
+        let nextSettings: Record<string, unknown> = {};
+        let effectLabel = '';
+        let prompt = '';
+        if (tool === 'retouch') {
+          const planned = (plan?.settings ?? {}) as Partial<RetouchSettings>;
+          const next = { ...DEFAULT_TOOL_SETTINGS.retouch, ...planned };
+          nextSettings = next;
+          setSettings((current) => ({ ...current, retouch: { ...next } }));
+          effectLabel = 'Retouch';
+          prompt =
+            plan?.imagePrompt ||
+            `Natural portrait retouch. Skin smoothing ${next.skin}%, blemish cleanup ${next.blemish}%, eye clarity ${next.eyes}%, tone evening ${next.tone}%. Keep pores, face shape, and identity the same.`;
+        } else if (tool === 'colorize') {
+          const planned = (plan?.settings ?? {}) as Partial<ColorizeSettings>;
+          const next = { ...DEFAULT_TOOL_SETTINGS.colorize, ...planned };
+          nextSettings = next;
+          setSettings((current) => ({ ...current, colorize: { ...next } }));
+          effectLabel = 'Colorize';
+          prompt =
+            plan?.imagePrompt ||
+            `Colorize this photo with natural, restrained ${next.mood} color at ${next.strength}% strength. Keep all original detail, grain, faces, and composition.`;
+        } else if (tool === 'sky') {
+          const planned = (plan?.settings ?? {}) as Partial<SkySettings>;
+          const next = { ...DEFAULT_TOOL_SETTINGS.sky, ...planned };
+          nextSettings = next;
+          setSettings((current) => ({ ...current, sky: { ...next } }));
+          const preset = SKY_PRESETS.find((item) => item.id === next.preset) ?? SKY_PRESETS[0];
+          effectLabel = `Sky: ${preset.label}`;
+          prompt =
+            plan?.imagePrompt ||
+            `Replace only the sky with a ${preset.label.toLowerCase()} sky (${preset.note}), opacity ${next.opacity}%. Keep the subject, foreground, buildings, horizon, and light direction natural with clean edges.`;
+        } else if (tool === 'style') {
+          const planned = (plan?.settings ?? {}) as Partial<StyleSettings>;
+          const next = { ...DEFAULT_TOOL_SETTINGS.style, ...planned };
+          nextSettings = next;
+          setSettings((current) => ({ ...current, style: { ...next } }));
+          const preset = STYLE_PRESETS.find((item) => item.id === next.preset) ?? STYLE_PRESETS[0];
+          effectLabel = `Style: ${preset.label}`;
+          prompt =
+            plan?.imagePrompt ||
+            `Restyle this photo as ${preset.label.toLowerCase()} (${preset.note}) at ${next.strength}% strength. Keep the main subject, pose, and composition clear.`;
+        } else {
+          const planned = (plan?.settings ?? {}) as Partial<ExpandSettings>;
+          const next = { ...DEFAULT_TOOL_SETTINGS.expand, ...planned };
+          nextSettings = next;
+          setSettings((current) => ({ ...current, expand: { ...next } }));
+          effectLabel = `Expanded ${next.ratio}`;
+          prompt =
+            plan?.imagePrompt ||
+            `Extend the scene outward to a ${next.ratio} aspect ratio. Continue the background and lighting naturally beyond the original frame. Keep the original subject unchanged in the center.`;
+        }
+
+        setStep(
+          TOOL_JOB_TITLES[tool],
+          plan ? 'AI is building the edit' : 'On-device render',
+          45,
+          plan ? 'AI + image model' : 'On-device',
+          effectLabel,
+        );
+        let nextUrl = '';
+        let aiUsed = false;
+        let targetW = photo.width;
+        let targetH = photo.height;
+        if (tool === 'expand') {
+          const dims = expandDimensions(
+            photo.width,
+            photo.height,
+            (nextSettings as unknown as ExpandSettings).ratio,
+          );
+          targetW = dims.width;
+          targetH = dims.height;
+        }
+        if (plan) {
+          const result = await makeAiImage(prompt, {
+            maxEdge: 1400,
+            width: targetW,
+            height: targetH,
+          });
+          if (result.url) {
+            nextUrl = result.url;
+            aiUsed = true;
+          }
+        }
+        if (!alive()) {
+          if (nextUrl) URL.revokeObjectURL(nextUrl);
+          return;
+        }
+        if (!nextUrl) {
+          setStep(TOOL_JOB_TITLES[tool], 'Finishing the frame on this PC', 72, 'On-device', effectLabel);
+          if (tool === 'retouch') {
+            const local = await applyLocalRetouch(photo, nextSettings as unknown as RetouchSettings);
+            nextUrl = local.url;
+          } else if (tool === 'colorize') {
+            const local = await applyLocalColorize(photo, nextSettings as unknown as ColorizeSettings);
+            nextUrl = local.url;
+          } else if (tool === 'sky') {
+            const local = await applyLocalSky(photo, nextSettings as unknown as SkySettings);
+            nextUrl = local.url;
+          } else if (tool === 'style') {
+            const local = await applyLocalStyle(photo, nextSettings as unknown as StyleSettings);
+            nextUrl = local.url;
+          } else {
+            const local = await applyLocalExpand(photo, nextSettings as unknown as ExpandSettings);
+            nextUrl = local.url;
+            targetW = local.width;
+            targetH = local.height;
+          }
+        } else if (tool === 'expand') {
+          try {
+            const rendered = await loadImage(nextUrl);
+            targetW = rendered.naturalWidth || targetW;
+            targetH = rendered.naturalHeight || targetH;
+          } catch {
+            // Keep the planned target size.
+          }
+        }
+        if (!alive()) {
+          URL.revokeObjectURL(nextUrl);
+          return;
+        }
+        trackUrl(nextUrl);
+        const latest = photosRef.current.find((item) => item.id === photo.id);
+        if (!latest) {
+          URL.revokeObjectURL(nextUrl);
+          return;
+        }
+        commitPhotoPatch(photo.id, {
+          aiSrc: nextUrl,
+          ...(tool === 'expand' ? { width: targetW, height: targetH } : {}),
+          edits: {
+            ...latest.edits,
+            ...(tool === 'expand' ? { cropX: 0, cropY: 0, cropW: 1, cropH: 1 } : {}),
+            effect: aiUsed ? effectLabel : `${effectLabel} (local)`,
+          },
+        });
+        setJob(null);
+        pushToast(
+          aiUsed
+            ? `${effectLabel} applied with AI. Drag Compare to inspect it.`
+            : `${effectLabel} applied on this PC. Drag Compare to inspect it.`,
+          'ok',
+        );
+        return;
+      }
+
+      if (tool === 'canvas') {
+        if (aiStatus.state !== 'connected') {
+          setJob(null);
+          pushToast('The Prompt tool needs AI. Add your provider in AI settings, then run again.', 'warn');
+          return;
+        }
+        const userPrompt = settings.canvas.prompt.trim();
+        const prompt = plan?.imagePrompt || userPrompt;
+        setStep(
+          TOOL_JOB_TITLES.canvas,
+          'Sending your prompt to the image model',
+          48,
+          'AI image model',
+          plan?.title || 'Prompt',
+        );
+        const result = await makeAiImage(prompt, { maxEdge: 1400 });
+        if (!alive()) {
+          if (result.url) URL.revokeObjectURL(result.url);
+          return;
+        }
+        if (!result.url) {
+          setJob(null);
+          pushToast(result.error || 'The provider image model could not finish this edit.', 'warn');
+          return;
+        }
+        trackUrl(result.url);
+        const latest = photosRef.current.find((item) => item.id === photo.id);
+        if (!latest) {
+          URL.revokeObjectURL(result.url);
+          return;
+        }
+        commitPhotoPatch(photo.id, {
+          aiSrc: result.url,
+          edits: { ...latest.edits, effect: plan?.title || 'AI prompt' },
+        });
+        setJob(null);
+        pushToast(
+          `AI edit applied${plan?.title ? `: ${plan.title}` : ''}. Drag Compare to inspect it.`,
+          'ok',
+        );
+        return;
+      }
+
       if (tool === 'restore') {
         const planned = (plan?.settings ?? {}) as unknown as Partial<RestorePlan>;
         const nextSettings: RestorePlan = { ...DEFAULT_TOOL_SETTINGS.restore, ...planned };
         setSettings((current) => ({ ...current, restore: { ...nextSettings } }));
-
-        if (photo.restoredSrc) {
-          setStep(
-            'Restoring archive print',
-            'Applying the restored frame',
-            70,
-            'Bundled demo',
-            'Restored frame',
-          );
-          await wait(220);
-          if (!alive()) return;
-          commitEdits(photo.id, { restored: true });
-          setJob(null);
-          pushToast('Restored frame applied. Drag Compare to inspect it.', 'ok');
-          return;
-        }
 
         setStep(
           'Restoring photo',
@@ -948,7 +1247,7 @@ export default function App() {
             <Cpu size={12} aria-hidden="true" /> Hybrid workspace
           </span>
           <span className="status-sep" aria-hidden="true" />
-          <span className="status-item">MIT licensed · v2.1</span>
+          <span className="status-item">MIT licensed · v2.2</span>
         </div>
       </footer>
 
@@ -967,9 +1266,9 @@ export default function App() {
 
       {modal === 'phone' ? (
         <PhoneImportModal
-          photo={activePhoto}
           onClose={closeModal}
           onPickLocal={openImport}
+          onPhotos={handlePhonePhotos}
         />
       ) : null}
 

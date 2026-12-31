@@ -1,10 +1,16 @@
 import {
+  Brush,
+  CloudSun,
+  Expand,
   History,
   Image as ImageIcon,
   Maximize2,
+  MessageSquareText,
+  Palette,
   ScanFace,
   SlidersHorizontal,
   Sparkles,
+  WandSparkles,
   type LucideIcon,
 } from 'lucide-react';
 import type { BackgroundPresetId, Edits, FaceSource, Photo, ToneSettings, ToolId } from './types';
@@ -28,8 +34,29 @@ export function neutralEdits(): Edits {
     upscaled: false,
     faceSwapPreview: false,
     bgPreset: 'original',
+    effect: null,
+    cropX: 0,
+    cropY: 0,
+    cropW: 1,
+    cropH: 1,
+    flipH: false,
   };
 }
+
+export interface CropPreset {
+  id: string;
+  label: string;
+  /** Width / height. null means the original photo aspect. */
+  ratio: number | null;
+}
+
+export const CROP_PRESETS: CropPreset[] = [
+  { id: 'original', label: 'Original', ratio: null },
+  { id: 'square', label: '1:1', ratio: 1 },
+  { id: 'portrait', label: '4:5', ratio: 0.8 },
+  { id: 'classic', label: '3:2', ratio: 1.5 },
+  { id: 'wide', label: '16:9', ratio: 16 / 9 },
+];
 
 export const SAMPLE_PHOTOS: Photo[] = [
   {
@@ -54,7 +81,6 @@ export const SAMPLE_PHOTOS: Photo[] = [
     name: 'Elias, 1948',
     subtitle: 'Archive print · damaged',
     src: asset('elias-1948.jpg'),
-    restoredSrc: asset('elias-restored.jpg'),
     width: 880,
     height: 1184,
     kind: 'archive',
@@ -81,7 +107,7 @@ export const FACE_SOURCES: FaceSource[] = [
   },
 ];
 
-export type ToolStatus = 'local' | 'placeholder';
+export type ToolStatus = 'local' | 'ai' | 'hybrid';
 
 export interface ToolDefinition {
   id: ToolId;
@@ -109,8 +135,62 @@ export const TOOLS: ToolDefinition[] = [
     title: 'Bring the frame to life.',
     blurb: 'Balance light, color, and detail. Fine skin texture stays protected.',
     icon: Sparkles,
-    status: 'local',
-    statusLabel: 'Local preview',
+    status: 'hybrid',
+    statusLabel: 'AI + local',
+  },
+  {
+    id: 'retouch',
+    label: 'Retouch',
+    title: 'Clean skin. Keep the texture.',
+    blurb: 'Soften skin, calm blemishes, brighten eyes, and even tone without changing identity.',
+    icon: WandSparkles,
+    status: 'hybrid',
+    statusLabel: 'AI + local',
+  },
+  {
+    id: 'canvas',
+    label: 'Prompt',
+    title: 'Ask for any change.',
+    blurb: 'Describe anything: remove an object, add light, change clothes, or build a new scene.',
+    icon: MessageSquareText,
+    status: 'ai',
+    statusLabel: 'AI image model',
+  },
+  {
+    id: 'style',
+    label: 'Style',
+    title: 'Turn the photo into art.',
+    blurb: 'Restyle the whole frame as oil paint, watercolor, anime, noir, vintage, or cyberpunk.',
+    icon: Brush,
+    status: 'hybrid',
+    statusLabel: 'AI + local',
+  },
+  {
+    id: 'sky',
+    label: 'Sky',
+    title: 'Change the sky. Keep the ground.',
+    blurb: 'Swap the sky for clear blue, sunset, a storm, or a starry night with matched edges.',
+    icon: CloudSun,
+    status: 'hybrid',
+    statusLabel: 'AI + local',
+  },
+  {
+    id: 'colorize',
+    label: 'Colorize',
+    title: 'Bring old prints into color.',
+    blurb: 'Add natural, restrained color to black-and-white and faded photos while keeping detail.',
+    icon: Palette,
+    status: 'hybrid',
+    statusLabel: 'AI + local',
+  },
+  {
+    id: 'expand',
+    label: 'Expand',
+    title: 'Open up the frame.',
+    blurb: 'Extend the scene to a wider or taller ratio with matched light, edges, and background.',
+    icon: Expand,
+    status: 'hybrid',
+    statusLabel: 'AI + local',
   },
   {
     id: 'face',
@@ -118,8 +198,8 @@ export const TOOLS: ToolDefinition[] = [
     title: 'Swap the face. Keep the person.',
     blurb: 'Bring in a new identity while the pose, expression, and head shape stay put.',
     icon: ScanFace,
-    status: 'placeholder',
-    statusLabel: 'Model placeholder',
+    status: 'ai',
+    statusLabel: 'AI image model',
   },
   {
     id: 'restore',
@@ -127,8 +207,8 @@ export const TOOLS: ToolDefinition[] = [
     title: 'Give old photos another life.',
     blurb: 'Repair creases, scratches, and fading. Then bring back natural facial detail.',
     icon: History,
-    status: 'local',
-    statusLabel: 'Demo restore ready',
+    status: 'hybrid',
+    statusLabel: 'AI + local',
   },
   {
     id: 'upscale',
@@ -136,8 +216,8 @@ export const TOOLS: ToolDefinition[] = [
     title: 'More pixels. Real detail.',
     blurb: 'Resize to 4K with edge-aware detail reconstruction for print and large screens.',
     icon: Maximize2,
-    status: 'placeholder',
-    statusLabel: 'Preview resize',
+    status: 'hybrid',
+    statusLabel: 'AI + local',
   },
   {
     id: 'background',
@@ -145,8 +225,8 @@ export const TOOLS: ToolDefinition[] = [
     title: 'Change the scene. Keep the subject.',
     blurb: 'Lift the subject off the original backdrop and set it in a new space.',
     icon: ImageIcon,
-    status: 'placeholder',
-    statusLabel: 'Model placeholder',
+    status: 'hybrid',
+    statusLabel: 'AI + local',
   },
 ];
 
@@ -360,12 +440,55 @@ export interface BackgroundSettings {
   shadow: boolean;
 }
 
+export interface RetouchSettings {
+  skin: number;
+  blemish: number;
+  eyes: number;
+  tone: number;
+}
+
+export interface ColorizeSettings {
+  strength: number;
+  warmth: number;
+  mood: 'natural' | 'warm' | 'cool';
+}
+
+export type SkyPresetId = 'blue' | 'sunset' | 'dramatic' | 'starry';
+
+export interface SkySettings {
+  preset: SkyPresetId;
+  opacity: number;
+}
+
+export type StylePresetId = 'oil' | 'watercolor' | 'anime' | 'noir' | 'vintage' | 'cyberpunk';
+
+export interface StyleSettings {
+  preset: StylePresetId;
+  strength: number;
+}
+
+export type ExpandRatio = '16:9' | '1:1' | '4:5' | '3:2';
+
+export interface ExpandSettings {
+  ratio: ExpandRatio;
+}
+
+export interface CanvasSettings {
+  prompt: string;
+}
+
 export interface ToolSettings {
   enhance: EnhanceSettings;
   face: FaceSettings;
   restore: RestoreSettings;
   upscale: UpscaleSettings;
   background: BackgroundSettings;
+  retouch: RetouchSettings;
+  colorize: ColorizeSettings;
+  sky: SkySettings;
+  style: StyleSettings;
+  expand: ExpandSettings;
+  canvas: CanvasSettings;
 }
 
 export const DEFAULT_FACE_SETTINGS: FaceSettings = {
@@ -391,10 +514,58 @@ export const DEFAULT_UPSCALE_SETTINGS: UpscaleSettings = {
   faceEnhance: true,
 };
 
+export const SKY_PRESETS: Array<{
+  id: SkyPresetId;
+  label: string;
+  note: string;
+  stops: [string, string, string];
+}> = [
+  { id: 'blue', label: 'Clear day', note: 'Soft blue and light clouds', stops: ['#6da7de', '#9dc4e8', '#dce8f3'] },
+  { id: 'sunset', label: 'Sunset', note: 'Orange and pink glow', stops: ['#f0a05a', '#d86a63', '#6b3e66'] },
+  { id: 'dramatic', label: 'Storm', note: 'Dark clouds, bright breaks', stops: ['#3a4350', '#68727e', '#c3c9cf'] },
+  { id: 'starry', label: 'Starry night', note: 'Deep blue with stars', stops: ['#0b1530', '#14264d', '#27406e'] },
+];
+
+export const STYLE_PRESETS: Array<{ id: StylePresetId; label: string; note: string }> = [
+  { id: 'oil', label: 'Oil paint', note: 'Thick brush strokes' },
+  { id: 'watercolor', label: 'Watercolor', note: 'Soft washes and paper' },
+  { id: 'anime', label: 'Anime', note: 'Clean illustrated still' },
+  { id: 'noir', label: 'Film noir', note: 'Hard light and deep shadow' },
+  { id: 'vintage', label: 'Vintage', note: 'Warm faded analog print' },
+  { id: 'cyberpunk', label: 'Cyberpunk', note: 'Neon teal and magenta' },
+];
+
+export const EXPAND_RATIOS: ExpandRatio[] = ['16:9', '1:1', '4:5', '3:2'];
+
+export const DEFAULT_RETOUCH_SETTINGS: RetouchSettings = {
+  skin: 55,
+  blemish: 45,
+  eyes: 40,
+  tone: 45,
+};
+
+export const DEFAULT_COLORIZE_SETTINGS: ColorizeSettings = {
+  strength: 70,
+  warmth: 20,
+  mood: 'natural',
+};
+
+export const DEFAULT_SKY_SETTINGS: SkySettings = { preset: 'blue', opacity: 75 };
+
+export const DEFAULT_STYLE_SETTINGS: StyleSettings = { preset: 'oil', strength: 70 };
+
+export const DEFAULT_EXPAND_SETTINGS: ExpandSettings = { ratio: '16:9' };
+
 export const DEFAULT_TOOL_SETTINGS: ToolSettings = {
   enhance: { protectSkin: true },
   face: DEFAULT_FACE_SETTINGS,
   restore: RESTORE_PRESET,
   upscale: DEFAULT_UPSCALE_SETTINGS,
   background: { preset: 'original', feather: 55, shadow: true },
+  retouch: DEFAULT_RETOUCH_SETTINGS,
+  colorize: DEFAULT_COLORIZE_SETTINGS,
+  sky: DEFAULT_SKY_SETTINGS,
+  style: DEFAULT_STYLE_SETTINGS,
+  expand: DEFAULT_EXPAND_SETTINGS,
+  canvas: { prompt: '' },
 };

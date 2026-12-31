@@ -61,7 +61,7 @@ const TONE_GUIDE = `Tone controls (integers, complete absolute values, not delta
 - vignette: 0 to 100. Darkens the corners.
 - sharpen: 0 to 100. Small values for portraits, larger only for crisp detail requests.`;
 
-const EDIT_PROMPT = `You are the edit planner for Facet, a photo editor. You turn a plain-language photo edit request into careful global tone adjustments. When a photo is attached, look at it and choose settings that suit its light, color, and subject. Never claim to add, remove, move, or replace objects, people, or backgrounds. If the user asks for that, explain briefly that the other tools (Background, Face swap, Restore, Upscale) handle it.
+const EDIT_PROMPT = `You are the edit planner for Facet, a photo editor. You turn a plain-language photo edit request into careful global tone adjustments. When a photo is attached, look at it and choose settings that suit its light, color, and subject. Never claim to add, remove, move, or replace objects, people, or backgrounds. If the user asks for that, explain briefly that the Prompt tool or the other tools (Background, Face swap, Restore, Upscale, Retouch, Sky, Style) handle it.
 Return ONE JSON object and nothing else. Use exactly this shape:
 {"title":"two to four word look name","reply":"one short sentence about what changed","adjustments":{"exposure":0,"contrast":0,"highlights":0,"shadows":0,"warmth":0,"tint":0,"vibrance":0,"fade":0,"vignette":0,"sharpen":0}}
 Rules:
@@ -88,6 +88,24 @@ feather is 0 to 100. shadow is a boolean. imagePrompt must tell an image model t
   face: `You are the face swap planner for Facet, a photo editor. Two photos are attached: first the target photo, second the source identity. Choose natural blending settings. Return ONE JSON object and nothing else:
 {"title":"two to four word name","reply":"one short sentence about the plan","settings":{"identity":0,"blend":0,"skinTone":0,"texture":0,"matchLight":true},"imagePrompt":"a short image-edit instruction for the swap"}
 identity is 40 to 100. blend, skinTone are 0 to 100. texture is 30 to 100. matchLight is a boolean. imagePrompt must tell an image model to swap the face of the person in the first image with the face of the person in the second image, keeping pose, expression, hair, clothing, lighting, and background of the first image. No markdown, no comments, no extra keys.`,
+  retouch: `You are the portrait retouch planner for Facet, a photo editor. Look at the attached photo and choose natural retouch settings. Keep skin texture real and do not change identity. Return ONE JSON object and nothing else:
+{"title":"two to four word name","reply":"one short sentence about the retouch","settings":{"skin":0,"blemish":0,"eyes":0,"tone":0},"imagePrompt":"a short image-edit instruction for natural portrait retouch"}
+skin, blemish, eyes, and tone are 0 to 100 integers. imagePrompt must ask an image model to soften skin, reduce temporary blemishes, brighten eyes, and even skin tone while keeping pores, face shape, and identity the same. No markdown, no comments, no extra keys.`,
+  colorize: `You are the colorize planner for Facet, a photo editor. Look at the attached photo and choose natural colorization settings. Return ONE JSON object and nothing else:
+{"title":"two to four word name","reply":"one short sentence about the color plan","settings":{"strength":0,"warmth":0,"mood":"natural"},"imagePrompt":"a short image-edit instruction to colorize the photo"}
+strength and warmth are 0 to 100 integers. mood is natural, warm, or cool. imagePrompt must ask an image model to add realistic, restrained color to a black-and-white or faded photo while keeping detail and identity. No markdown, no comments, no extra keys.`,
+  sky: `You are the sky replacement planner for Facet, a photo editor. Look at the attached photo and choose the best sky preset. Allowed presets: blue (clear day with soft clouds), sunset (warm orange and pink glow), dramatic (dark storm clouds with bright breaks), starry (deep blue night with stars). Return ONE JSON object and nothing else:
+{"title":"two to four word name","reply":"one short sentence about the sky choice","settings":{"preset":"blue","opacity":0},"imagePrompt":"a short image-edit instruction for replacing the sky"}
+opacity is 0 to 100. imagePrompt must ask an image model to replace only the sky with the chosen sky, keeping the subject, buildings, land, horizon, lighting direction, and realistic edges. No markdown, no comments, no extra keys.`,
+  style: `You are the style transfer planner for Facet, a photo editor. Look at the attached photo and choose an art style. Allowed presets: oil (rich oil painting), watercolor (soft watercolor wash), anime (clean illustrated animation still), noir (high contrast black and white film noir), vintage (warm faded analog print), cyberpunk (neon night with teal and magenta light). Return ONE JSON object and nothing else:
+{"title":"two to four word name","reply":"one short sentence about the style","settings":{"preset":"oil","strength":0},"imagePrompt":"a short image-edit instruction for the chosen style"}
+strength is 0 to 100. imagePrompt must ask an image model to restyle the whole photo while keeping the main subject, pose, and composition clear. No markdown, no comments, no extra keys.`,
+  expand: `You are the expand planner for Facet, a photo editor. Look at the attached photo and choose an output aspect ratio. Allowed ratios: 16:9, 1:1, 4:5, 3:2. Return ONE JSON object and nothing else:
+{"title":"two to four word name","reply":"one short sentence about the expansion","settings":{"ratio":"16:9"},"imagePrompt":"a short image-edit instruction for outpainting"}
+imagePrompt must ask an image model to extend the scene outward to the chosen aspect ratio, continuing the existing background and lighting naturally and keeping the original subject unchanged in the center. No markdown, no comments, no extra keys.`,
+  canvas: `You are the free-form photo editor for Facet. Look at the attached photo and the user request. Decide how an image model should edit the photo to satisfy the request. Return ONE JSON object and nothing else:
+{"title":"two to four word name","reply":"one short sentence about the plan","settings":{},"imagePrompt":"a clear image-edit instruction"}
+imagePrompt must be a direct instruction for an image model. Preserve identity and composition unless the user asks to change them. Keep the instruction under 500 characters. No markdown, no comments, no extra keys.`,
 };
 
 function clamp(value, min, max) {
@@ -149,9 +167,39 @@ function extractModels(data) {
 }
 
 function isImageModel(id) {
-  return /(image|dall-?e|flux|stable|diffusion|imagen|gpt-image|seedream|kolors|wanx|midjourney|ideogram|recraft|photon)/i.test(
+  return /(image|dall-?e|flux|stable|diffusion|imagen|gpt-image|seedream|kolors|wanx|midjourney|ideogram|recraft|photon|sdxl|sd[-_]?3|playground|kandinsky|janus|hunyuan|qwen-image|grok.*image|edit-model)/i.test(
     String(id || ''),
   );
+}
+
+// Embedding, speech, audio, moderation, and rerank models cannot plan edits.
+function isNonChatModel(id) {
+  return /(embed|embedding|tts|whisper|transcribe|speech|audio|moderation|rerank|realtime|dall-?e|flux|stable|diffusion|imagen|gpt-image|seedream|kolors|wanx|midjourney|ideogram|recraft|photon|sdxl|sd[-_]?3|playground|kandinsky|janus|hunyuan|qwen-image|grok.*image|edit-model|bge-|text-embedding)/i.test(
+    String(id || ''),
+  );
+}
+
+function pickChatModel(models) {
+  const candidates = (Array.isArray(models) ? models : []).filter((id) => !isNonChatModel(id));
+  if (candidates.length === 0) return '';
+  const preferred = /(gpt-4o|gpt-4\.1|gpt-4\.5|gpt-5|gemini.*(flash|pro)|claude.*(sonnet|haiku|opus)|qwen.*(vl|chat)|llama.*(vision|instruct)|mistral.*(large|medium)|vision|vl)/i;
+  const avoid = /(realtime|audio|search|o1-mini|o3-mini|mini-audio|codex)/i;
+  const ranked = candidates
+    .map((id, index) => {
+      let score = index * -0.01;
+      if (preferred.test(id)) score += 10;
+      if (/vision|vl/i.test(id)) score += 3;
+      if (/mini|flash|haiku/i.test(id)) score += 2;
+      if (avoid.test(id)) score -= 5;
+      return { id, score };
+    })
+    .sort((a, b) => b.score - a.score);
+  return ranked[0].id;
+}
+
+function pickImageModel(models) {
+  const candidates = (Array.isArray(models) ? models : []).filter((id) => isImageModel(id));
+  return candidates[0] || '';
 }
 
 async function requestJson(url, options, timeoutMs) {
@@ -218,7 +266,7 @@ async function getStatus(env = process.env) {
   }
   if (result.ok) {
     const models = extractModels(result.data);
-    const model = config.model || models[0] || FALLBACK_MODEL;
+    const model = config.model || pickChatModel(models) || models[0] || FALLBACK_MODEL;
     return statusFromConfig(
       config,
       'connected',
@@ -265,17 +313,46 @@ function textFromContent(content) {
 function parseJsonObject(rawText) {
   let text = String(rawText || '').trim();
   if (!text) return null;
-  text = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
-  const start = text.indexOf('{');
-  const end = text.lastIndexOf('}');
-  if (start === -1 || end <= start) return null;
-  try {
-    const parsed = JSON.parse(text.slice(start, end + 1));
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-    return parsed;
-  } catch {
-    return null;
+  // Strip markdown fences anywhere in the reply and pull out balanced objects.
+  text = text.replace(/```(?:json)?/gi, '').replace(/```/g, '').trim();
+  const candidates = [];
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] !== '{') continue;
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let j = i; j < text.length; j += 1) {
+      const ch = text[j];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === '\\') escaped = true;
+        else if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') inString = true;
+      else if (ch === '{') depth += 1;
+      else if (ch === '}') {
+        depth -= 1;
+        if (depth === 0) {
+          candidates.push(text.slice(i, j + 1));
+          i = j;
+          break;
+        }
+      }
+    }
   }
+  for (const candidate of candidates) {
+    const variants = [candidate, candidate.replace(/,\s*([}\]])/g, '$1')];
+    for (const variant of variants) {
+      try {
+        const parsed = JSON.parse(variant);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+      } catch {
+        // Try the next candidate or repaired variant.
+      }
+    }
+  }
+  return null;
 }
 
 function sanitizeTones(raw) {
@@ -341,12 +418,12 @@ const MODEL_CACHE_TTL_MS = 60000;
 const MODEL_CACHE_MAX = 8;
 const modelCache = new Map();
 
-async function resolveModel(config, env) {
-  if (config.model) return { model: config.model };
+async function resolveModels(config, env) {
+  if (config.model) return { models: [config.model] };
   const cacheKey = `${config.baseUrl}\n${config.key}`;
   const cached = modelCache.get(cacheKey);
   if (cached && Date.now() - cached.at < MODEL_CACHE_TTL_MS) {
-    return { model: cached.model };
+    return { models: cached.models || [cached.model] };
   }
   const status = await getStatus(env);
   if (status.state !== 'connected' || !status.model) {
@@ -360,13 +437,40 @@ async function resolveModel(config, env) {
       detail: status.detail,
     };
   }
-  modelCache.set(cacheKey, { at: Date.now(), model: status.model });
+  const chatModels = (status.models || [status.model]).filter((id) => !isNonChatModel(id));
+  const ordered = [
+    status.model,
+    ...chatModels.filter((id) => id !== status.model),
+    ...(status.models || []).filter((id) => id !== status.model && chatModels.includes(id)),
+  ].filter((id, index, list) => list.indexOf(id) === index);
+  const models = ordered.length > 0 ? ordered : [status.model];
+  modelCache.set(cacheKey, { at: Date.now(), model: models[0], models });
   while (modelCache.size > MODEL_CACHE_MAX) {
     const oldest = modelCache.keys().next().value;
     if (oldest === undefined) break;
     modelCache.delete(oldest);
   }
-  return { model: status.model };
+  return { models };
+}
+
+async function resolveModel(config, env) {
+  const resolved = await resolveModels(config, env);
+  if (resolved.error) return resolved;
+  return { model: resolved.models[0] };
+}
+
+function providerDetail(result) {
+  try {
+    const data = result && result.data;
+    const raw =
+      (data && data.error && (data.error.message || data.error)) ||
+      (data && typeof data.message === 'string' ? data.message : '') ||
+      (data && typeof data.detail === 'string' ? data.detail : '');
+    const text = typeof raw === 'string' ? raw.trim() : '';
+    return text ? ` Provider said: ${text.slice(0, 180)}` : '';
+  } catch {
+    return '';
+  }
 }
 
 function errorFromResult(result) {
@@ -378,39 +482,49 @@ function errorFromResult(result) {
         : 'The AI gateway is not reachable. Local editing still works.',
     );
   }
+  const detail = providerDetail(result);
   if (result.status === 401 || result.status === 403) {
-    return fail('provider_error', 'The AI provider rejected the API key.');
+    return fail('provider_error', `The AI provider rejected the API key.${detail}`);
   }
   if (result.status === 404) {
-    return fail('provider_error', 'The selected AI model or endpoint was not found.');
+    return fail('provider_error', `The selected AI model or endpoint was not found.${detail}`);
   }
   if (result.status === 429) {
-    return fail('provider_error', 'The AI provider is busy. Try again in a moment.');
+    return fail('provider_error', `The AI provider is busy. Try again in a moment.${detail}`);
   }
-  return fail('provider_error', `The AI provider returned HTTP ${result.status}.`);
+  return fail('provider_error', `The AI provider returned HTTP ${result.status}.${detail}`);
 }
 
 /**
  * Sends a chat request. When an image is given it is sent as an image_url part
  * for vision models. Providers that reject image input get a text-only retry.
  */
-async function requestChat(config, env, options) {
-  const { system, userText, image = '', timeoutMs = EDIT_TIMEOUT_MS, temperature = 0.2 } = options;
-  const resolved = await resolveModel(config, env);
+function chatTextFromResult(result) {
+  const choice = result.data && Array.isArray(result.data.choices) ? result.data.choices[0] : null;
+  return (
+    textFromContent(choice && choice.message && choice.message.content) ||
+    (choice && typeof choice.text === 'string' ? choice.text : '') ||
+    (result.data && typeof result.data.output_text === 'string' ? result.data.output_text : '') ||
+    ''
+  );
+}
+
+async function requestChatWithImages(config, env, options, imageList) {
+  const { system, userText, timeoutMs = EDIT_TIMEOUT_MS, temperature = 0.2 } = options;
+  const resolved = await resolveModels(config, env);
   if (resolved.error) {
     return fail(
       resolved.error,
       resolved.detail || 'The AI gateway is not reachable. Local editing still works.',
     );
   }
-  const model = resolved.model;
-
-  const call = async (withImage) => {
+  const candidates = resolved.models.slice(0, config.model ? 1 : 3);
+  const call = async (model, withImages) => {
     const content =
-      withImage && image
+      withImages && imageList.length > 0
         ? [
             { type: 'text', text: userText },
-            { type: 'image_url', image_url: { url: image } },
+            ...imageList.map((url) => ({ type: 'image_url', image_url: { url } })),
           ]
         : userText;
     const body = {
@@ -435,19 +549,43 @@ async function requestChat(config, env, options) {
     );
   };
 
-  let result = await call(Boolean(image));
-  // Some providers or models do not accept image parts. Retry as text only.
-  if (image && !result.ok && !result.networkError && [400, 404, 415, 422].includes(result.status)) {
-    result = await call(false);
+  let result = null;
+  let lastError = null;
+  for (const model of candidates) {
+    result = await call(model, imageList.length > 0);
+    // Some providers or models do not accept image parts. Retry as text only.
+    if (
+      imageList.length > 0 &&
+      !result.ok &&
+      !result.networkError &&
+      [400, 404, 415, 422].includes(result.status)
+    ) {
+      const retry = await call(model, false);
+      if (retry.ok || ![400, 404, 422].includes(retry.status)) result = retry;
+    }
+    if (result.ok) {
+      const text = chatTextFromResult(result);
+      if (text.trim()) return { ok: true, model, text };
+      result = { ...result, ok: false, status: 502 };
+    }
+    lastError = errorFromResult(result);
+    // Stop immediately on auth, rate limit, timeout, or a reachable gateway error
+    // that is not a model-name problem.
+    if (
+      result.networkError ||
+      [401, 403, 429].includes(result.status) ||
+      ![400, 404, 422].includes(result.status) ||
+      /context|too long|safety|policy|content/i.test(String(providerDetail(result)))
+    ) {
+      break;
+    }
   }
-  if (!result.ok) return errorFromResult(result);
+  return lastError || fail('provider_error', 'The AI provider did not return a usable reply.');
+}
 
-  const choice = result.data && Array.isArray(result.data.choices) ? result.data.choices[0] : null;
-  const rawText =
-    textFromContent(choice && choice.message && choice.message.content) ||
-    (choice && typeof choice.text === 'string' ? choice.text : '') ||
-    (result.data && typeof result.data.output_text === 'string' ? result.data.output_text : '');
-  return { ok: true, model, text: rawText };
+async function requestChat(config, env, options) {
+  const image = options.image || '';
+  return requestChatWithImages(config, env, options, image ? [image] : []);
 }
 
 async function generateEdit(payload, env = process.env) {
@@ -555,6 +693,64 @@ function parseToolSettings(tool, parsed, rawSettings) {
             : true,
     };
   }
+  if (tool === 'retouch') {
+    return {
+      skin: cleanNumber(source.skin, 0, 100, cleanNumber(input.skin, 0, 100, 55)),
+      blemish: cleanNumber(source.blemish, 0, 100, cleanNumber(input.blemish, 0, 100, 45)),
+      eyes: cleanNumber(source.eyes, 0, 100, cleanNumber(input.eyes, 0, 100, 40)),
+      tone: cleanNumber(source.tone, 0, 100, cleanNumber(input.tone, 0, 100, 45)),
+    };
+  }
+  if (tool === 'colorize') {
+    const moods = ['natural', 'warm', 'cool'];
+    const moodCandidate = typeof source.mood === 'string' ? source.mood.trim().toLowerCase() : '';
+    const moodFallback = typeof input.mood === 'string' ? input.mood.trim().toLowerCase() : '';
+    return {
+      strength: cleanNumber(source.strength, 0, 100, cleanNumber(input.strength, 0, 100, 70)),
+      warmth: cleanNumber(source.warmth, -100, 100, cleanNumber(input.warmth, -100, 100, 20)),
+      // The panel pick wins over the AI pick, like the background panel.
+      mood: moods.includes(moodFallback)
+        ? moodFallback
+        : moods.includes(moodCandidate)
+          ? moodCandidate
+          : 'natural',
+    };
+  }
+  if (tool === 'sky') {
+    const presets = ['blue', 'sunset', 'dramatic', 'starry'];
+    const candidate = typeof source.preset === 'string' ? source.preset.trim().toLowerCase() : '';
+    const fallback = typeof input.preset === 'string' ? input.preset.trim().toLowerCase() : '';
+    return {
+      preset: presets.includes(fallback)
+        ? fallback
+        : presets.includes(candidate)
+          ? candidate
+          : 'blue',
+      opacity: cleanNumber(source.opacity, 0, 100, cleanNumber(input.opacity, 0, 100, 75)),
+    };
+  }
+  if (tool === 'style') {
+    const presets = ['oil', 'watercolor', 'anime', 'noir', 'vintage', 'cyberpunk'];
+    const candidate = typeof source.preset === 'string' ? source.preset.trim().toLowerCase() : '';
+    const fallback = typeof input.preset === 'string' ? input.preset.trim().toLowerCase() : '';
+    return {
+      preset: presets.includes(fallback)
+        ? fallback
+        : presets.includes(candidate)
+          ? candidate
+          : 'oil',
+      strength: cleanNumber(source.strength, 0, 100, cleanNumber(input.strength, 0, 100, 70)),
+    };
+  }
+  if (tool === 'expand') {
+    const ratios = ['16:9', '1:1', '4:5', '3:2'];
+    const candidate = typeof source.ratio === 'string' ? source.ratio.trim() : '';
+    const fallback = typeof input.ratio === 'string' ? input.ratio.trim() : '';
+    return {
+      ratio: ratios.includes(fallback) ? fallback : ratios.includes(candidate) ? candidate : '16:9',
+    };
+  }
+  if (tool === 'canvas') return {};
   return null;
 }
 
@@ -654,55 +850,8 @@ async function planTool(payload, env = process.env) {
 
 /** Chat helper with multiple image parts (used for the face swap planner). */
 async function requestChatMulti(config, env, options) {
-  const { system, userText, images, timeoutMs = EDIT_TIMEOUT_MS, temperature = 0.2 } = options;
-  const resolved = await resolveModel(config, env);
-  if (resolved.error) {
-    return fail(
-      resolved.error,
-      resolved.detail || 'The AI gateway is not reachable. Local editing still works.',
-    );
-  }
-  const model = resolved.model;
-  const call = async (withImages) => {
-    const content =
-      withImages && images.length > 0
-        ? [
-            { type: 'text', text: userText },
-            ...images.map((url) => ({ type: 'image_url', image_url: { url } })),
-          ]
-        : userText;
-    const body = {
-      model,
-      messages: [
-        { role: 'system', content: system },
-        { role: 'user', content },
-      ],
-      temperature,
-    };
-    return requestJson(
-      `${config.baseUrl}/chat/completions`,
-      {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${config.key}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(body),
-      },
-      timeoutMs,
-    );
-  };
-  let result = await call(true);
-  if (!result.ok && !result.networkError && [400, 404, 415, 422].includes(result.status)) {
-    result = await call(false);
-  }
-  if (!result.ok) return errorFromResult(result);
-  const choice = result.data && Array.isArray(result.data.choices) ? result.data.choices[0] : null;
-  const rawText =
-    textFromContent(choice && choice.message && choice.message.content) ||
-    (choice && typeof choice.text === 'string' ? choice.text : '') ||
-    (result.data && typeof result.data.output_text === 'string' ? result.data.output_text : '');
-  return { ok: true, model, text: rawText };
+  const images = Array.isArray(options.images) ? options.images : [];
+  return requestChatWithImages(config, env, options, images);
 }
 
 async function resolveImageModel(config, env) {
@@ -825,14 +974,18 @@ async function generateImage(payload, env = process.env) {
   }
   const model = resolved.model;
   const preferred = pickSize(payload && payload.width, payload && payload.height);
-  const sizes = preferred === '1024x1024' ? ['1024x1024'] : [preferred, '1024x1024'];
+  // Some gateways reject non-square sizes, and some reject the size field
+  // itself. Try a short list of supported shapes until one is accepted.
+  const sizes = [preferred];
+  if (preferred !== '1024x1024') sizes.push('1024x1024');
+  sizes.push('');
 
   let result = null;
   for (const size of sizes) {
     const form = new FormData();
     form.append('model', model);
     form.append('prompt', prompt);
-    form.append('size', size);
+    if (size) form.append('size', size);
     form.append('n', '1');
     blobs.forEach((blob, index) => {
       const field = blobs.length === 1 ? 'image' : 'image[]';
@@ -852,8 +1005,8 @@ async function generateImage(payload, env = process.env) {
       IMAGE_TIMEOUT_MS,
     );
     if (result.ok || result.networkError) break;
-    // Some models reject the larger sizes. Retry once with the square size.
-    if (!(result.status === 400 || result.status === 422) || size === '1024x1024') break;
+    // Only size-related rejections are worth retrying.
+    if (!(result.status === 400 || result.status === 422)) break;
   }
 
   if (!result.ok) {

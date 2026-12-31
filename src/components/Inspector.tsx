@@ -1,26 +1,35 @@
 import { useRef, type CSSProperties } from 'react';
 import {
   ArrowLeft,
+  Brush,
   Check,
+  CloudSun,
+  Expand,
   History,
   Image as ImageIcon,
   Maximize2,
+  MessageSquareText,
+  Palette,
   RotateCcw,
   ScanFace,
   Sparkles,
   Upload,
+  WandSparkles,
 } from 'lucide-react';
 import {
   BACKGROUND_PRESETS,
+  EXPAND_RATIOS,
   FACE_SOURCES,
+  SKY_PRESETS,
+  STYLE_PRESETS,
   TOOLS,
   type BackgroundPreset,
   type ToolSettings,
 } from '../data';
 import type { AiEditResult, AiStatus } from '../lib/ai';
 import type { Edits, FaceSource, HistogramData, Photo, ToolId } from '../types';
-import { resultSource, targetDimensions } from '../lib/image';
-import { toneOf } from '../lib/tools';
+import { hasCrop, photoDimensions, resultSource } from '../lib/image';
+import { expandDimensions, toneOf } from '../lib/tools';
 import { EditPanel } from './EditPanel';
 import { Callout, RangeControl, Section, StatusPill, Toggle } from './ui';
 
@@ -60,7 +69,7 @@ function InspectorHead({
   statusLabel,
 }: {
   tool: ToolId;
-  statusTone: 'local' | 'placeholder' | 'ai';
+  statusTone: 'local' | 'ai' | 'hybrid';
   statusLabel: string;
 }) {
   const index = TOOLS.findIndex((item) => item.id === tool);
@@ -113,12 +122,8 @@ export function Inspector({
   onOpenSettings,
 }: InspectorProps) {
   const definition = TOOLS.find((item) => item.id === tool) ?? TOOLS[0];
-  const editAiTone: 'local' | 'placeholder' | 'ai' =
-    aiStatus.state === 'connected'
-      ? 'ai'
-      : aiStatus.state === 'checking'
-        ? 'local'
-        : 'placeholder';
+  const editAiTone: 'local' | 'ai' | 'hybrid' =
+    aiStatus.state === 'connected' ? 'ai' : 'local';
   const editAiLabel =
     aiStatus.state === 'connected'
       ? 'AI connected'
@@ -138,13 +143,18 @@ export function Inspector({
       edits.enhanced ||
       edits.upscaled ||
       edits.faceSwapPreview ||
-      edits.bgPreset !== 'original',
+      edits.bgPreset !== 'original' ||
+      edits.effect ||
+      edits.flipH ||
+      hasCrop(edits),
   );
   const aiConnected = aiStatus.state === 'connected';
   const aiChecking = aiStatus.state === 'checking';
-  const toolTone: 'local' | 'placeholder' | 'ai' = aiConnected ? 'ai' : aiChecking ? 'local' : 'placeholder';
-  const fourK = targetDimensions(photo.width, photo.height, '4k');
-  const isArchiveDemo = Boolean(photo.restoredSrc);
+  void aiChecking;
+  const toolTone: 'local' | 'ai' | 'hybrid' = aiConnected ? 'ai' : 'local';
+  const fourK = photoDimensions(photo, '4k');
+  const baseDims = photoDimensions(photo, 'original');
+  const canvasPrompt = settings.canvas.prompt;
 
   const sourceOptions = [
     ...FACE_SOURCES,
@@ -253,6 +263,324 @@ export function Inspector({
                 </button>
               </div>
             ) : null}
+          </>
+        ) : null}
+
+        {tool === 'retouch' ? (
+          <>
+            <InspectorHead
+              tool="retouch"
+              statusTone={toolTone}
+              statusLabel={aiConnected ? 'AI retouch' : 'Local retouch'}
+            />
+            <Callout tone="info">
+              {aiConnected
+                ? 'AI plans a natural retouch. With an image model it retouches the pixels; without one a soft local retouch runs on this PC.'
+                : 'AI is offline, so a gentle local retouch runs on this PC. Skin texture stays visible.'}
+            </Callout>
+            <Section title="Portrait" aside={aiConnected ? 'AI guided' : 'On-device'}>
+              {slider('Skin smoothing', settings.retouch.skin, (value) =>
+                onSettingsChange('retouch', { ...settings.retouch, skin: value }), { unit: '%' })}
+              {slider('Blemish cleanup', settings.retouch.blemish, (value) =>
+                onSettingsChange('retouch', { ...settings.retouch, blemish: value }), { unit: '%' })}
+              {slider('Eye clarity', settings.retouch.eyes, (value) =>
+                onSettingsChange('retouch', { ...settings.retouch, eyes: value }), { unit: '%' })}
+              {slider('Tone evening', settings.retouch.tone, (value) =>
+                onSettingsChange('retouch', { ...settings.retouch, tone: value }), { unit: '%' })}
+            </Section>
+            <button
+              type="button"
+              className="btn btn-primary btn-wide"
+              onClick={() => onRun('retouch')}
+            >
+              <WandSparkles size={16} aria-hidden="true" />
+              {edits.effect?.startsWith('Retouch') ? 'Retouch again' : 'Retouch portrait'}
+            </button>
+            <p className="action-hint">
+              Softens skin and temporary blemishes while keeping pores, face shape, and identity.
+            </p>
+          </>
+        ) : null}
+
+        {tool === 'canvas' ? (
+          <>
+            <InspectorHead
+              tool="canvas"
+              statusTone={aiConnected ? 'ai' : 'local'}
+              statusLabel={aiConnected ? 'AI image model' : 'Needs AI provider'}
+            />
+            <Callout tone={aiConnected ? 'info' : 'warn'}>
+              {aiConnected
+                ? 'Describe any change in plain words. AI plans the edit and your provider image model changes the pixels.'
+                : 'Connect your AI provider in settings to use the Prompt tool. It needs an image model on the same API.'}
+            </Callout>
+            <label className="ai-prompt-label" htmlFor="canvas-prompt">
+              What should change?
+              <span>{canvasPrompt.length}/500</span>
+            </label>
+            <textarea
+              id="canvas-prompt"
+              className="ai-textarea"
+              rows={4}
+              maxLength={500}
+              value={canvasPrompt}
+              placeholder="Remove the lamp on the left and add warm sunset light from the window…"
+              onChange={(event) =>
+                onSettingsChange('canvas', { ...settings.canvas, prompt: event.target.value })
+              }
+            />
+            <div className="ai-chips" role="group" aria-label="Example prompts">
+              {[
+                'Remove the object in the background',
+                'Make it look like a rainy night',
+                'Add warm light from the window',
+                'Change the jacket to red',
+              ].map((example) => (
+                <button
+                  key={example}
+                  type="button"
+                  className="ai-chip"
+                  onClick={() => onSettingsChange('canvas', { prompt: example })}
+                >
+                  {example}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              className="btn btn-primary btn-wide"
+              onClick={() => onRun('canvas')}
+              disabled={!aiConnected || canvasPrompt.trim().length < 2}
+            >
+              <MessageSquareText size={16} aria-hidden="true" />
+              Run AI prompt
+            </button>
+            <p className="action-hint">
+              The image model receives a resized copy of the photo and your prompt. The original
+              file and API key stay local.
+            </p>
+          </>
+        ) : null}
+
+        {tool === 'style' ? (
+          <>
+            <InspectorHead
+              tool="style"
+              statusTone={toolTone}
+              statusLabel={aiConnected ? 'AI + local style' : 'Local style'}
+            />
+            <Callout tone="info">
+              {aiConnected
+                ? 'AI plans the style and your image model restyles the pixels. Without an image model a local style render runs on this PC.'
+                : 'AI is offline, so a local style render runs on this PC.'}
+            </Callout>
+            <Section title="Style" aside={STYLE_PRESETS.find((item) => item.id === settings.style.preset)?.label ?? 'Custom'}>
+              <div className="preset-grid" role="group" aria-label="Art styles">
+                {STYLE_PRESETS.map((preset) => {
+                  const selected = settings.style.preset === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className={`preset-tile ${selected ? 'active' : ''}`}
+                      aria-pressed={selected}
+                      title={`${preset.label} — ${preset.note}`}
+                      onClick={() =>
+                        onSettingsChange('style', { ...settings.style, preset: preset.id })
+                      }
+                    >
+                      <span className="preset-name">{preset.label}</span>
+                      <span className="preset-note">{preset.note}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </Section>
+            <Section title="Intensity" aside="On-device">
+              {slider('Style strength', settings.style.strength, (value) =>
+                onSettingsChange('style', { ...settings.style, strength: value }), { unit: '%' })}
+            </Section>
+            <button
+              type="button"
+              className="btn btn-primary btn-wide"
+              onClick={() => onRun('style')}
+            >
+              <Brush size={16} aria-hidden="true" />
+              {edits.effect?.startsWith('Style') ? 'Apply style again' : 'Apply art style'}
+            </button>
+            <p className="action-hint">
+              Restyles the whole frame. The result becomes the working image and is undoable.
+            </p>
+          </>
+        ) : null}
+
+        {tool === 'sky' ? (
+          <>
+            <InspectorHead
+              tool="sky"
+              statusTone={toolTone}
+              statusLabel={aiConnected ? 'AI + local sky' : 'Local sky'}
+            />
+            <Callout tone="info">
+              {aiConnected
+                ? 'AI picks the sky and your image model blends it with the horizon. Without an image model a local sky blend runs on this PC.'
+                : 'AI is offline, so a local sky blend runs on this PC.'}
+            </Callout>
+            <Section title="Sky" aside={SKY_PRESETS.find((item) => item.id === settings.sky.preset)?.label ?? 'Custom'}>
+              <div className="preset-grid two" role="group" aria-label="Sky presets">
+                {SKY_PRESETS.map((preset) => {
+                  const selected = settings.sky.preset === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className={`preset-tile sky ${selected ? 'active' : ''}`}
+                      aria-pressed={selected}
+                      title={`${preset.label} — ${preset.note}`}
+                      onClick={() => onSettingsChange('sky', { ...settings.sky, preset: preset.id })}
+                    >
+                      <span
+                        className="preset-swatch"
+                        style={{
+                          background: `linear-gradient(180deg, ${preset.stops[0]}, ${preset.stops[1]} 58%, ${preset.stops[2]})`,
+                        }}
+                        aria-hidden="true"
+                      />
+                      <span className="preset-name">{preset.label}</span>
+                      <span className="preset-note">{preset.note}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </Section>
+            <Section title="Blend" aside="On-device">
+              {slider('Sky opacity', settings.sky.opacity, (value) =>
+                onSettingsChange('sky', { ...settings.sky, opacity: value }), { unit: '%' })}
+            </Section>
+            <button
+              type="button"
+              className="btn btn-primary btn-wide"
+              onClick={() => onRun('sky')}
+            >
+              <CloudSun size={16} aria-hidden="true" />
+              {edits.effect?.startsWith('Sky') ? 'Replace sky again' : 'Replace sky'}
+            </button>
+            <p className="action-hint">
+              Replaces only the sky. The subject, horizon, and foreground stay in place.
+            </p>
+          </>
+        ) : null}
+
+        {tool === 'colorize' ? (
+          <>
+            <InspectorHead
+              tool="colorize"
+              statusTone={toolTone}
+              statusLabel={aiConnected ? 'AI + local colorize' : 'Local colorize'}
+            />
+            <Callout tone="info">
+              {aiConnected
+                ? 'AI plans natural color. Your image model colorizes the pixels; without one a local tone colorize runs on this PC.'
+                : 'AI is offline, so a local colorize runs on this PC with the settings below.'}
+            </Callout>
+            <Section title="Mood" aside={settings.colorize.mood}>
+              <div className="crop-presets" role="group" aria-label="Color mood">
+                {(['natural', 'warm', 'cool'] as const).map((mood) => {
+                  const selected = settings.colorize.mood === mood;
+                  return (
+                    <button
+                      key={mood}
+                      type="button"
+                      className={`crop-preset ${selected ? 'active' : ''}`}
+                      aria-pressed={selected}
+                      onClick={() =>
+                        onSettingsChange('colorize', { ...settings.colorize, mood })
+                      }
+                    >
+                      {mood === 'natural' ? 'Natural' : mood === 'warm' ? 'Warm' : 'Cool'}
+                    </button>
+                  );
+                })}
+              </div>
+            </Section>
+            <Section title="Color" aside="On-device">
+              {slider('Color strength', settings.colorize.strength, (value) =>
+                onSettingsChange('colorize', { ...settings.colorize, strength: value }), { unit: '%' })}
+              {slider('Warmth', settings.colorize.warmth, (value) =>
+                onSettingsChange('colorize', { ...settings.colorize, warmth: value }), {
+                min: -100,
+                max: 100,
+                signed: true,
+              })}
+            </Section>
+            <button
+              type="button"
+              className="btn btn-primary btn-wide"
+              onClick={() => onRun('colorize')}
+            >
+              <Palette size={16} aria-hidden="true" />
+              {edits.effect?.startsWith('Colorize') ? 'Colorize again' : 'Colorize photo'}
+            </button>
+            <p className="action-hint">
+              Best for black-and-white and faded prints. Faces, detail, and grain stay intact.
+            </p>
+          </>
+        ) : null}
+
+        {tool === 'expand' ? (
+          <>
+            <InspectorHead
+              tool="expand"
+              statusTone={toolTone}
+              statusLabel={aiConnected ? 'AI + local expand' : 'Local expand'}
+            />
+            <Callout tone="info">
+              {aiConnected
+                ? 'AI plans the outpainting and your image model extends the scene. Without an image model a local blurred-edge extend runs on this PC.'
+                : 'AI is offline, so a local blurred-edge extend runs on this PC.'}
+            </Callout>
+            <Section title="Output" aside="New frame">
+              <div className="crop-presets" role="group" aria-label="Expanded aspect ratio">
+                {EXPAND_RATIOS.map((ratio) => {
+                  const selected = settings.expand.ratio === ratio;
+                  return (
+                    <button
+                      key={ratio}
+                      type="button"
+                      className={`crop-preset ${selected ? 'active' : ''}`}
+                      aria-pressed={selected}
+                      onClick={() => onSettingsChange('expand', { ...settings.expand, ratio })}
+                    >
+                      {ratio}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="resolution-card">
+                <div>
+                  <div className="res-label">Expanded size</div>
+                  <div className="res-value">
+                    {expandDimensions(photo.width, photo.height, settings.expand.ratio).width} ×{' '}
+                    {expandDimensions(photo.width, photo.height, settings.expand.ratio).height}
+                  </div>
+                  <div className="res-sub">
+                    px · from {photo.width} × {photo.height}
+                  </div>
+                </div>
+                <span className="res-badge">{settings.expand.ratio}</span>
+              </div>
+            </Section>
+            <button
+              type="button"
+              className="btn btn-primary btn-wide"
+              onClick={() => onRun('expand')}
+            >
+              <Expand size={16} aria-hidden="true" />
+              {edits.effect?.startsWith('Expanded') ? 'Expand again' : 'Expand frame'}
+            </button>
+            <p className="action-hint">
+              Adds new pixels outside the original frame. The full original photo stays centered.
+            </p>
           </>
         ) : null}
 
@@ -387,19 +715,11 @@ export function Inspector({
         {tool === 'restore' ? (
           <>
             <InspectorHead tool="restore" statusTone={toolTone} statusLabel={aiConnected ? 'AI + local restore' : 'Local restore'} />
-            {isArchiveDemo ? (
-              <Callout tone={edits.restored ? 'ok' : 'info'}>
-                {edits.restored
-                  ? 'The restored frame is live. Drag the Compare handle to inspect it.'
-                  : 'This archive sample has a bundled restored frame. Run restore to show it.'}
-              </Callout>
-            ) : (
-              <Callout tone="info">
-                {aiConnected
-                  ? 'AI plans the repair from your photo. If your provider has an image model, AI restores it; otherwise the same settings run on this PC.'
-                  : 'AI is offline, so restore runs on this PC with the settings below: levels, dust cleanup, denoise, and sharpening.'}
-              </Callout>
-            )}
+            <Callout tone="info">
+              {aiConnected
+                ? 'AI plans the repair from your photo. If your provider has an image model, AI restores it; otherwise the same settings run on this PC.'
+                : 'AI is offline, so restore runs on this PC with the settings below: levels, dust cleanup, denoise, and sharpening.'}
+            </Callout>
 
             <Section title="Repair" aside={aiConnected ? 'AI guided' : 'On-device'}>
               <RangeControl
@@ -492,7 +812,7 @@ export function Inspector({
                   {fourK.width} × {fourK.height}
                 </div>
                 <div className="res-sub">
-                  px · up from {photo.width} × {photo.height}
+                  px · up from {baseDims.width} × {baseDims.height}
                 </div>
               </div>
               <span className="res-badge">{edits.upscaled ? 'Ready' : '4K'}</span>

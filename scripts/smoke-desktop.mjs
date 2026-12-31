@@ -33,7 +33,7 @@ try {
   const looks = await page.locator('.look-tile').count();
   const sliders = await page.locator('.edit-manual input[type="range"]').count();
 
-  if (railItems !== 6) throw new Error(`Expected 6 tool tabs, found ${railItems}.`);
+  if (railItems !== 12) throw new Error(`Expected 12 tool tabs, found ${railItems}.`);
   if (looks !== 6) throw new Error(`Expected 6 look presets, found ${looks}.`);
   if (sliders !== 10) throw new Error(`Expected 10 tone sliders, found ${sliders}.`);
 
@@ -49,7 +49,11 @@ try {
   const applyLabel = await page.locator('.ai-apply').innerText();
   if (!applyLabel.includes('Apply with AI')) throw new Error('AI apply button is missing.');
 
-  // Switch to another tool and back, to catch broken panel wiring.
+  // Switch to new tools and back, to catch broken panel wiring.
+  await page.locator('.rail-item', { hasText: 'Prompt' }).click();
+  await page.waitForSelector('#canvas-prompt');
+  await page.locator('.rail-item', { hasText: 'Style' }).click();
+  await page.waitForSelector('.preset-grid');
   await page.locator('.rail-item', { hasText: 'Enhance' }).click();
   await page.waitForSelector('.inspector');
   await page.locator('.rail-item', { hasText: 'Edit' }).click();

@@ -28,7 +28,7 @@ export const ToolRail = memo(function ToolRail({ activeTool, onSelect }: ToolRai
         );
       })}
       <div className="rail-spacer" />
-      <span className="rail-version">v2.1</span>
+      <span className="rail-version">v2.2</span>
     </nav>
   );
 });

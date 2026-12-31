@@ -1,9 +1,12 @@
 const { app, BrowserWindow, dialog, ipcMain, Menu, shell } = require('electron');
 const fsSync = require('node:fs');
 const fs = require('node:fs/promises');
+const http = require('node:http');
+const os = require('node:os');
 const path = require('node:path');
 const llm = require('./llm.cjs');
 const aiStore = require('./ai-store.cjs');
+const { createPhoneRelay } = require('./phone-relay.cjs');
 
 // Set the runtime app name before any path is read. Electron uses it for the
 // user-data folder, so this makes the folders match the docs:
@@ -212,6 +215,81 @@ ipcMain.handle('facet:ai-settings-clear', async () => {
   }
 });
 
+/* ---------- Phone import relay (local network only) ---------- */
+
+const phoneRelay = createPhoneRelay();
+let phoneServer = null;
+let phoneBaseUrl = '';
+
+function lanAddress() {
+  try {
+    const interfaces = os.networkInterfaces();
+    const candidates = [];
+    for (const entries of Object.values(interfaces)) {
+      for (const entry of entries || []) {
+        if (entry.family !== 'IPv4' || entry.internal) continue;
+        candidates.push(entry.address);
+      }
+    }
+    return (
+      candidates.find((address) => /^192\.168\./.test(address)) ||
+      candidates.find((address) => /^10\./.test(address)) ||
+      candidates.find((address) => /^172\.(1[6-9]|2\d|3[0-1])\./.test(address)) ||
+      candidates[0] ||
+      '127.0.0.1'
+    );
+  } catch {
+    return '127.0.0.1';
+  }
+}
+
+function ensurePhoneServer() {
+  if (phoneServer && phoneBaseUrl) return Promise.resolve(phoneBaseUrl);
+  return new Promise((resolve) => {
+    const server = http.createServer((req, res) => {
+      void phoneRelay.handle(req, res, () => {
+        res.statusCode = 404;
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+        res.end('Not found');
+      });
+    });
+    server.on('error', () => resolve(''));
+    server.listen(0, '0.0.0.0', () => {
+      const address = server.address();
+      const port = address && typeof address === 'object' ? address.port : 0;
+      phoneServer = server;
+      phoneBaseUrl = port ? `http://${lanAddress()}:${port}` : '';
+      resolve(phoneBaseUrl);
+    });
+  });
+}
+
+ipcMain.handle('facet:phone-start', async () => {
+  try {
+    const base = await ensurePhoneServer();
+    if (!base) return { ok: false, error: 'The local phone relay could not start.' };
+    return phoneRelay.start(base);
+  } catch {
+    return { ok: false, error: 'The local phone relay could not start.' };
+  }
+});
+
+ipcMain.handle('facet:phone-poll', async (_event, code) => {
+  try {
+    return phoneRelay.poll(code);
+  } catch {
+    return { ok: false, error: 'Could not read phone photos.' };
+  }
+});
+
+ipcMain.handle('facet:phone-stop', async (_event, code) => {
+  try {
+    return phoneRelay.stop(code);
+  } catch {
+    return { ok: false };
+  }
+});
+
 app.whenReady().then(() => {
   migrateLegacyUserData();
   loadUserEnvFile();
@@ -225,4 +303,12 @@ app.whenReady().then(() => {
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
+});
+
+app.on('before-quit', () => {
+  try {
+    if (phoneServer) phoneServer.close();
+  } catch {
+    // Closing the relay is best effort.
+  }
 });

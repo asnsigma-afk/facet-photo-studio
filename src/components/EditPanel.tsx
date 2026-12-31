@@ -4,6 +4,7 @@ import {
   Check,
   ClipboardPaste,
   Copy,
+  FlipHorizontal2,
   Info,
   RefreshCw,
   RotateCcw,
@@ -13,7 +14,8 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { LOOK_PRESETS } from '../data';
+import { CROP_PRESETS, LOOK_PRESETS } from '../data';
+import { getCrop, hasCrop } from '../lib/image';
 import type { AiEditResult, AiStatus } from '../lib/ai';
 import type { Edits, HistogramData, Photo } from '../types';
 import { Histogram, RangeControl, Section } from './ui';
@@ -118,11 +120,25 @@ export function EditPanel({
 
   const edits = photo.edits;
   const activeTones = TONE_CONTROLS.filter((control) => edits[control.key] !== 0);
+  const crop = getCrop(edits);
+  const cropMax = Math.max(crop.w, crop.h);
+  const cropZoom = Math.min(300, Math.max(100, Math.round(100 / cropMax)));
+  const cropXValue = crop.w >= 0.999 ? 50 : Math.round((crop.x / (1 - crop.w)) * 100);
+  const cropYValue = crop.h >= 0.999 ? 50 : Math.round((crop.y / (1 - crop.h)) * 100);
+  const imageAspect = photo.width / Math.max(1, photo.height);
+  const currentAspect = (photo.width * crop.w) / Math.max(1, photo.height * crop.h);
+  const activeAspect = CROP_PRESETS.find((preset) => {
+    const ratio = preset.ratio ?? imageAspect;
+    return Math.abs(currentAspect - ratio) < 0.015;
+  });
+  const frameChanged = hasCrop(edits) || edits.flipH;
   const extraActive =
     (edits.restored ? 1 : 0) +
     (edits.upscaled ? 1 : 0) +
     (edits.faceSwapPreview ? 1 : 0) +
-    (edits.bgPreset !== 'original' ? 1 : 0);
+    (edits.bgPreset !== 'original' ? 1 : 0) +
+    (edits.effect ? 1 : 0) +
+    (frameChanged ? 1 : 0);
   const activeCount = activeTones.length + extraActive;
   const hasEdits = Boolean(
     TONE_CONTROLS.some((control) => edits[control.key] !== 0) ||
@@ -130,7 +146,9 @@ export function EditPanel({
       edits.enhanced ||
       edits.upscaled ||
       edits.faceSwapPreview ||
-      edits.bgPreset !== 'original',
+      edits.bgPreset !== 'original' ||
+      edits.effect ||
+      frameChanged,
   );
   const selectedLook = LOOK_PRESETS.find((look) =>
     TONE_CONTROLS.every((control) => look.edits[control.key] === edits[control.key]),
@@ -149,6 +167,31 @@ export function EditPanel({
             ? 'AI gateway offline'
             : 'AI needs attention';
   const applyDisabled = aiBusy || !aiConnected || prompt.trim().length < 2;
+
+  function applyAspect(ratio: number | null) {
+    const target = ratio ?? imageAspect;
+    let w = 1;
+    let h = 1;
+    if (target > imageAspect) h = Math.max(0.05, imageAspect / target);
+    else w = Math.max(0.05, target / imageAspect);
+    onCommitEdit({ cropX: (1 - w) / 2, cropY: (1 - h) / 2, cropW: w, cropH: h });
+  }
+
+  function changeZoom(zoom: number) {
+    const clamped = Math.max(100, Math.min(300, zoom));
+    const targetMax = 100 / clamped;
+    const scale = targetMax / cropMax;
+    const w = Math.min(1, Math.max(0.05, crop.w * scale));
+    const h = Math.min(1, Math.max(0.05, crop.h * scale));
+    const cx = crop.x + crop.w / 2;
+    const cy = crop.y + crop.h / 2;
+    onEdit({
+      cropX: Math.min(1 - w, Math.max(0, cx - w / 2)),
+      cropY: Math.min(1 - h, Math.max(0, cy - h / 2)),
+      cropW: w,
+      cropH: h,
+    });
+  }
 
   async function runAi() {
     const text = prompt.trim();
@@ -251,6 +294,89 @@ export function EditPanel({
             </div>
           </Section>
 
+          <Section title="Frame" aside={activeAspect ? activeAspect.label : 'Custom'}>
+            <div className="crop-presets" role="group" aria-label="Crop aspect ratio">
+              {CROP_PRESETS.map((preset) => {
+                const active = activeAspect?.id === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className={`crop-preset ${active ? 'active' : ''}`}
+                    aria-pressed={active}
+                    title={
+                      preset.ratio === null
+                        ? 'Original photo aspect ratio'
+                        : `Crop to ${preset.label}`
+                    }
+                    onClick={() => applyAspect(preset.ratio)}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="crop-actions">
+              <button
+                type="button"
+                className={`btn btn-ghost btn-small ${edits.flipH ? 'is-active' : ''}`}
+                aria-pressed={edits.flipH}
+                title="Flip the frame left to right"
+                onClick={() => onCommitEdit({ flipH: !edits.flipH })}
+              >
+                <FlipHorizontal2 size={12} aria-hidden="true" />
+                Flip
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-small"
+                onClick={() =>
+                  onCommitEdit({ cropX: 0, cropY: 0, cropW: 1, cropH: 1, flipH: false })
+                }
+                disabled={!frameChanged}
+                title="Clear crop and flip"
+              >
+                <RotateCcw size={12} aria-hidden="true" />
+                Reset frame
+              </button>
+            </div>
+            <RangeControl
+              label="Crop zoom"
+              value={cropZoom}
+              min={100}
+              max={300}
+              unit="%"
+              resetValue={100}
+              onChange={changeZoom}
+              onBegin={onEditBegin}
+              onEnd={onEditEnd}
+            />
+            <RangeControl
+              label="Crop horizontal"
+              value={cropXValue}
+              min={0}
+              max={100}
+              unit="%"
+              disabled={crop.w >= 0.999}
+              resetValue={50}
+              onChange={(value) => onEdit({ cropX: (value / 100) * (1 - crop.w) })}
+              onBegin={onEditBegin}
+              onEnd={onEditEnd}
+            />
+            <RangeControl
+              label="Crop vertical"
+              value={cropYValue}
+              min={0}
+              max={100}
+              unit="%"
+              disabled={crop.h >= 0.999}
+              resetValue={50}
+              onChange={(value) => onEdit({ cropY: (value / 100) * (1 - crop.h) })}
+              onBegin={onEditBegin}
+              onEnd={onEditEnd}
+            />
+          </Section>
+
           <Section title="Light" aside="Live preview">
             {TONE_LIGHT.map((control) => (
               <RangeControl
@@ -260,6 +386,7 @@ export function EditPanel({
                 min={control.min}
                 max={control.max}
                 signed={control.signed}
+                resetValue={0}
                 onChange={(value) => onEdit({ [control.key]: value })}
                 onBegin={onEditBegin}
                 onEnd={onEditEnd}
@@ -276,6 +403,7 @@ export function EditPanel({
                 min={control.min}
                 max={control.max}
                 signed={control.signed}
+                resetValue={0}
                 onChange={(value) => onEdit({ [control.key]: value })}
                 onBegin={onEditBegin}
                 onEnd={onEditEnd}
@@ -309,11 +437,11 @@ export function EditPanel({
                   <button
                     type="button"
                     className="edit-chip"
-                    title="Hide the demo restored frame"
-                    aria-label="Remove demo restore"
+                    title="Hide the restored frame"
+                    aria-label="Remove restore result"
                     onClick={() => onCommitEdit({ restored: false })}
                   >
-                    <span>Demo restore</span>
+                    <span>Restored</span>
                     <X size={11} aria-hidden="true" />
                   </button>
                 ) : null}
@@ -350,6 +478,32 @@ export function EditPanel({
                     onClick={() => onCommitEdit({ bgPreset: 'original' })}
                   >
                     <span>New background</span>
+                    <X size={11} aria-hidden="true" />
+                  </button>
+                ) : null}
+                {edits.effect ? (
+                  <button
+                    type="button"
+                    className="edit-chip"
+                    title={`Hide the ${edits.effect} result`}
+                    aria-label={`Remove ${edits.effect} result`}
+                    onClick={() => onCommitEdit({ effect: null })}
+                  >
+                    <span>{edits.effect}</span>
+                    <X size={11} aria-hidden="true" />
+                  </button>
+                ) : null}
+                {frameChanged ? (
+                  <button
+                    type="button"
+                    className="edit-chip"
+                    title="Clear crop and flip"
+                    aria-label="Remove crop and flip"
+                    onClick={() =>
+                      onCommitEdit({ cropX: 0, cropY: 0, cropW: 1, cropH: 1, flipH: false })
+                    }
+                  >
+                    <span>Frame</span>
                     <X size={11} aria-hidden="true" />
                   </button>
                 ) : null}
@@ -391,8 +545,9 @@ export function EditPanel({
             </button>
           </div>
           <p className="action-hint">
-            <ShieldCheck size={12} aria-hidden="true" /> Tone edits run on this PC. AI requests send
-            a small preview copy of the photo and your slider values to your provider.
+            <ShieldCheck size={12} aria-hidden="true" /> Manual edits run on this PC. Double-click a
+            slider to reset it. AI requests send a resized JPEG preview and your settings to your
+            provider only when AI is on.
           </p>
         </div>
       ) : (
@@ -521,9 +676,11 @@ export function EditPanel({
           </button>
 
           <p className="ai-disclaimer" id="ai-edit-hint">
-            AI looks at a small copy of the photo and sets all ten controls in Manual: light, color,
-            fade, vignette, and sharpness. For background, face, restore, or upscale, use those
-            tools in the left rail.
+            AI looks at a resized JPEG copy of the photo (768 px long edge for plans; up to 1400
+            px for Restore and 1200 px for Background or Face swap image edits) and sets the
+            controls in Manual. Your prompt and current settings are sent too. The original
+            file, file name, and API key are not sent to the provider. AI runs only when a tool
+            you start is connected. Other tools are in the left rail.
           </p>
 
           <div className="ai-results" ref={resultRef}>

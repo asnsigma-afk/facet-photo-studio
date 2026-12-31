@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Download, FolderOpen, Smartphone, Upload, X } from 'lucide-react';
+import { Check, Copy, Download, FolderOpen, X } from 'lucide-react';
 import type { ExportFormat, ExportResolution, Photo } from '../types';
 import {
   AI_SETTINGS_EMPTY,
@@ -8,7 +8,14 @@ import {
   saveAiSettings,
   type AiSettings,
 } from '../lib/ai';
-import { formatBytes, renderExport, resultSource, targetDimensions } from '../lib/image';
+import {
+  pollPhoneSession,
+  startPhoneSession,
+  stopPhoneSession,
+  type PhonePhoto,
+  type PhoneSession,
+} from '../lib/phone';
+import { formatBytes, photoDimensions, renderExport, resultSource } from '../lib/image';
 import { RangeControl, Section, Toggle } from './ui';
 
 /* ---------- Shared modal shell ---------- */
@@ -286,165 +293,176 @@ export function SettingsModal({ onClose, onChanged }: SettingsModalProps) {
         </div>
       </form>
 
-      <p className="settings-note">
-        Saved only on this PC: <code>%APPDATA%\Facet\facet-ai.json</code> in the desktop app,
-        or <code>.facet-ai.json</code> on the local dev server. The key stays on the server side
-        and is never sent to the screen, exported, or committed. Environment values are the
-        fallback when nothing is saved. AI tools send a small preview copy of the photo to this
-        provider. Local fallbacks run on this PC when AI is offline.
-      </p>
+      <div className="settings-note">
+        <p>
+          Saved only on this PC: <code>%APPDATA%\Facet\facet-ai.json</code> in the desktop app,
+          or <code>.facet-ai.json</code> on the local dev server. The key stays on the server
+          side and is never sent to the renderer, exported, or committed. Environment values are
+          the fallback when nothing is saved.
+        </p>
+        <p>
+          What AI receives: only when a connected tool runs, Facet sends your prompt, current
+          settings, and a resized JPEG preview copy to the provider you set above. Plans use a
+          768 px long-edge preview. AI image edits use up to 1400 px for Prompt, Restore, and
+          the Retouch, Style, Sky, Colorize, and Expand tools, up to 1200 px for Background, and
+          two previews up to 1200 px each for Face swap. The original file, file name, and API
+          key are not sent to the provider. Your provider's privacy policy applies to what it
+          receives. With AI off, all edits and local tool fallbacks run on this PC.
+        </p>
+      </div>
     </Modal>
   );
 }
 
 /* ---------- Phone import modal ---------- */
 
-function PseudoQr() {
-  const size = 21;
-  const modules: Array<{ x: number; y: number }> = [];
+interface PhoneModalProps {
+  onClose: () => void;
+  onPickLocal: () => void;
+  onPhotos: (photos: PhonePhoto[]) => void | Promise<void>;
+}
 
-  const finderValue = (x: number, y: number): boolean | null => {
-    let localX = x;
-    let localY = y;
-    if (x < 7 && y < 7) {
-      localX = x;
-      localY = y;
-    } else if (x >= size - 7 && y < 7) {
-      localX = x - (size - 7);
-      localY = y;
-    } else if (x < 7 && y >= size - 7) {
-      localX = x;
-      localY = y - (size - 7);
-    } else {
-      return null;
-    }
-    const edge = localX === 0 || localX === 6 || localY === 0 || localY === 6;
-    const core = localX >= 2 && localX <= 4 && localY >= 2 && localY <= 4;
-    return edge || core;
-  };
+export function PhoneImportModal({ onClose, onPickLocal, onPhotos }: PhoneModalProps) {
+  const [session, setSession] = useState<PhoneSession | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [received, setReceived] = useState(0);
+  const onPhotosRef = useRef(onPhotos);
+  onPhotosRef.current = onPhotos;
 
-  for (let y = 0; y < size; y += 1) {
-    for (let x = 0; x < size; x += 1) {
-      const finder = finderValue(x, y);
-      if (finder !== null) {
-        if (finder) modules.push({ x, y });
-        continue;
+  useEffect(() => {
+    let active = true;
+    let code = '';
+    let timer = 0;
+    setSession(null);
+    setError(null);
+    setReceived(0);
+
+    void (async () => {
+      const started = await startPhoneSession();
+      if (!active) {
+        if (started.ok && started.code) void stopPhoneSession(started.code);
+        return;
       }
-      const quietFinder =
-        (x < 8 && y < 8) ||
-        (x >= size - 8 && y < 8) ||
-        (x < 8 && y >= size - 8);
-      if (quietFinder) continue;
-      if ((x * 13 + y * 7 + x * y * 3 + 5) % 11 < 5) modules.push({ x, y });
+      if (!started.ok || !started.code || !started.url) {
+        setError(started.error || 'The phone link could not start.');
+        return;
+      }
+      code = started.code;
+      setSession(started);
+
+      const tick = async () => {
+        if (!active) return;
+        const result = await pollPhoneSession(code);
+        if (!active) return;
+        if (result.ok && result.photos && result.photos.length > 0) {
+          setReceived((count) => count + (result.photos?.length ?? 0));
+          await onPhotosRef.current(result.photos);
+        }
+        if (active) timer = window.setTimeout(() => void tick(), 1500);
+      };
+      timer = window.setTimeout(() => void tick(), 1200);
+    })();
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      if (code) void stopPhoneSession(code);
+    };
+  }, []);
+
+  async function copyUrl() {
+    if (!session?.url) return;
+    try {
+      await navigator.clipboard.writeText(session.url);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setError('Select the link and copy it by hand.');
     }
   }
 
-  return (
-    <svg
-      className="qr-svg"
-      viewBox="-1.5 -1.5 24 24"
-      shapeRendering="crispEdges"
-      role="img"
-      aria-label="Placeholder pairing code. It is not scannable."
-    >
-      <rect x="-1.5" y="-1.5" width="24" height="24" rx="1.6" fill="#F4EFE5" />
-      {modules.map((module) => (
-        <rect
-          key={`${module.x}-${module.y}`}
-          x={module.x}
-          y={module.y}
-          width="1"
-          height="1"
-          fill="#151611"
-        />
-      ))}
-    </svg>
-  );
-}
-
-interface PhoneModalProps {
-  photo: Photo;
-  onClose: () => void;
-  onPickLocal: () => void;
-}
-
-export function PhoneImportModal({ photo, onClose, onPickLocal }: PhoneModalProps) {
   return (
     <Modal label="Import from phone" className="phone-modal" onClose={onClose}>
       <div className="modal-head">
         <span className="modal-kicker">Phone import</span>
         <h2 className="modal-title">Bring in a phone photo.</h2>
         <p className="modal-blurb">
-          Send pictures from your phone gallery straight to this workspace. No cloud account is
-          needed.
+          Open the local address below on your phone, pick photos, and send them straight to this
+          workspace. No cloud account and no upload to the internet.
         </p>
       </div>
 
-      <div className="phone-grid">
-        <div className="phone-visual" aria-hidden="true">
-          <div className="phone">
-            <div className="phone-screen">
-              <img src={photo.src} alt="" draggable={false} />
-              <div className="phone-top">
-                <span>9:41</span>
-                <span className="phone-island" />
-                <Smartphone size={11} />
-              </div>
-              <div className="phone-send">
-                <span className="phone-send-icon">
-                  <Upload size={11} />
-                </span>
-                <span>
-                  <strong>Send to Facet</strong>
-                  <small>1 photo · full quality</small>
-                </span>
-              </div>
-            </div>
-          </div>
-          <span className="phone-caption">Facet Link · phone side</span>
-        </div>
-
-        <div className="phone-copy">
-          <div className="pair-card">
-            <div className="qr-wrap">
-              <PseudoQr />
-              <span className="qr-tag">Placeholder</span>
-            </div>
-            <div className="pair-info">
-              <span className="pair-label">Pairing code</span>
-              <span className="pair-code">FACET-7K2Q</span>
-              <span className="pair-status">
-                <span className="dot" aria-hidden="true" />
-                Relay placeholder · not connected
-              </span>
-              <p className="pair-note">
-                The local-network phone relay is an empty slot in this build. The code above is a
-                visual placeholder and does not scan.
-              </p>
-            </div>
-          </div>
-
-          <div className="or-line" aria-hidden="true">
-            <span>or</span>
-          </div>
-
-          <button
-            type="button"
-            className="btn btn-primary btn-wide"
-            onClick={() => {
-              onPickLocal();
-              onClose();
-            }}
-          >
-            <FolderOpen size={16} aria-hidden="true" />
-            Choose files from this PC
-          </button>
-          <p className="fineprint">
-            JPG, PNG, or WebP. Files are read on this device and never uploaded. In the full app,
-            phone photos travel only over your local network.
+      <div className="phone-live">
+        {!session && !error ? (
+          <p className="phone-wait">Starting the local phone link…</p>
+        ) : null}
+        {error ? (
+          <p className="form-error" role="alert">
+            {error}
           </p>
-        </div>
+        ) : null}
+        {session ? (
+          <>
+            <label className="field-label" htmlFor="phone-url">
+              Open this address on your phone
+            </label>
+            <div className="phone-url-row">
+              <input
+                id="phone-url"
+                className="field-input phone-url-input"
+                readOnly
+                value={session.url || ''}
+                onFocus={(event) => event.currentTarget.select()}
+              />
+              <button type="button" className="btn btn-ghost" onClick={() => void copyUrl()}>
+                {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+                {copied ? 'Copied' : 'Copy link'}
+              </button>
+            </div>
+            <div className="phone-live-row">
+              <div className="pair-info">
+                <span className="pair-label">Link code</span>
+                <span className="pair-code">{session.code}</span>
+              </div>
+              <span className="pair-status live">
+                <span className="dot" aria-hidden="true" />
+                Waiting for your phone{received > 0 ? ` · ${received} received` : ''}
+              </span>
+            </div>
+            <ol className="phone-steps">
+              <li>Connect your phone to the same Wi-Fi network as this computer.</li>
+              <li>Open the link above in your phone browser.</li>
+              <li>Pick photos on the phone page and tap Send to Facet.</li>
+            </ol>
+            <p className="pair-note">
+              Keep this window open while you send. Photos arrive in the filmstrip automatically.
+              If the link does not open, allow Facet through your firewall or use the file picker
+              below.
+            </p>
+          </>
+        ) : null}
       </div>
+
+      <div className="or-line" aria-hidden="true">
+        <span>or</span>
+      </div>
+
+      <button
+        type="button"
+        className="btn btn-primary btn-wide"
+        onClick={() => {
+          onPickLocal();
+          onClose();
+        }}
+      >
+        <FolderOpen size={16} aria-hidden="true" />
+        Choose files from this PC
+      </button>
+      <p className="fineprint">
+        JPG, PNG, or WebP. Local files stay on this device. Phone photos travel only over your
+        local network.
+      </p>
     </Modal>
   );
 }
@@ -479,7 +497,7 @@ export function ExportModal({ photo, onClose, onExported }: ExportModalProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const dims = targetDimensions(photo.width, photo.height, resolution);
+  const dims = photoDimensions(photo, resolution);
   const formatMeta = FORMAT_OPTIONS.find((item) => item.id === format) ?? FORMAT_OPTIONS[0];
   const previewSrc = resultSource(photo, includeEdits);
   const saveVerb = window.facet ? 'Save' : 'Export';
@@ -581,7 +599,7 @@ export function ExportModal({ photo, onClose, onExported }: ExportModalProps) {
         <div className="choice-grid" role="group" aria-label="Export resolution">
           {RESOLUTION_OPTIONS.map((option) => {
             const selected = resolution === option.id;
-            const optionDims = targetDimensions(photo.width, photo.height, option.id);
+            const optionDims = photoDimensions(photo, option.id);
             return (
               <button
                 key={option.id}

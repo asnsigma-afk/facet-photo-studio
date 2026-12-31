@@ -17,7 +17,7 @@ import {
   Upload,
 } from 'lucide-react';
 import type { JobState, Photo } from '../types';
-import { buildCssFilter, overlaySettings, resultSource, targetDimensions } from '../lib/image';
+import { buildCssFilter, getCrop, overlaySettings, photoDimensions, resultSource } from '../lib/image';
 
 const ZOOM_STEPS = [0.75, 0.85, 1, 1.15, 1.3, 1.5];
 const MIN_SPLIT = 3;
@@ -95,10 +95,12 @@ export function Stage({
   const kernelCenter = 1 + 4 * sharpenWeight;
   const kernel = `0 ${(-sharpenWeight).toFixed(4)} 0 ${(-sharpenWeight).toFixed(4)} ${kernelCenter.toFixed(4)} ${(-sharpenWeight).toFixed(4)} 0 ${(-sharpenWeight).toFixed(4)} 0`;
 
-  const fourK = targetDimensions(photo.width, photo.height, '4k');
+  const crop = getCrop(photo.edits);
+  const frameAspect = (photo.width * crop.w) / Math.max(1, photo.height * crop.h);
+  const cropDims = photoDimensions(photo, 'original');
   const meta = photo.edits.upscaled
-    ? `${fourK.width} × ${fourK.height} px · 4K ready`
-    : `${photo.width} × ${photo.height} px · sRGB`;
+    ? `${cropDims.width} × ${cropDims.height} px · 4K ready`
+    : `${cropDims.width} × ${cropDims.height} px · sRGB`;
 
   const clampSplit = (value: number) => Math.min(MAX_SPLIT, Math.max(MIN_SPLIT, value));
 
@@ -250,15 +252,30 @@ export function Stage({
           className={`photo-shell ${handleDragging ? 'is-dragging' : ''}`}
           style={shellStyle}
         >
-          <div className="photo-frame" ref={frameRef} style={{ aspectRatio: `${photo.width} / ${photo.height}` }}>
-            <img
-              key={`after-${photo.id}-${after}`}
-              className="photo-layer photo-after"
-              src={after}
-              alt={`${photo.name}, edited view`}
-              style={{ filter: afterFilter }}
-              draggable={false}
-            />
+          <div className="photo-frame" ref={frameRef} style={{ aspectRatio: `${frameAspect}` }}>
+            <div className="photo-crop-window">
+              <div
+                className="photo-crop-transform"
+                style={{
+                  width: `${100 / crop.w}%`,
+                  height: `${100 / crop.h}%`,
+                  left: `${(-crop.x / crop.w) * 100}%`,
+                  top: `${(-crop.y / crop.h) * 100}%`,
+                }}
+              >
+                <img
+                  key={`after-${photo.id}-${after}`}
+                  className="photo-layer photo-after"
+                  src={after}
+                  alt={`${photo.name}, edited view`}
+                  style={{
+                    filter: afterFilter,
+                    transform: photo.edits.flipH ? 'scaleX(-1)' : undefined,
+                  }}
+                  draggable={false}
+                />
+              </div>
+            </div>
 
             {overlay.fadeAlpha > 0.001 ? (
               <div

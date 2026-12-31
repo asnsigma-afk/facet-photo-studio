@@ -69,6 +69,6 @@ jobs:
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag @assets --repo $env:GITHUB_REPOSITORY --clobber
           } else {
-            gh release create $tag @assets --repo $env:GITHUB_REPOSITORY --title "Facet $tag — Bug fixes + faster editing" --generate-notes
+            gh release create $tag @assets --repo $env:GITHUB_REPOSITORY --title "Facet $tag — Full AI toolkit + manual editing" --generate-notes
           }
           if ($LASTEXITCODE -ne 0) { exit 1 }
