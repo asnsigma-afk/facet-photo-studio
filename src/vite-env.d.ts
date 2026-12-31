@@ -10,6 +10,8 @@ interface Window {
     ai: {
       status: () => Promise<import('./lib/ai').AiStatus>;
       edit: (payload: import('./lib/ai').AiEditPayload) => Promise<import('./lib/ai').AiEditResult>;
+      plan: (payload: import('./lib/ai').AiPlanPayload) => Promise<import('./lib/ai').AiPlanResult>;
+      image: (payload: import('./lib/ai').AiImagePayload) => Promise<import('./lib/ai').AiImageResult>;
       settings: () => Promise<import('./lib/ai').AiSettings>;
       saveSettings: (
         input: import('./lib/ai').AiSettingsInput,

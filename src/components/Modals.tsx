@@ -76,6 +76,7 @@ export function SettingsModal({ onClose, onChanged }: SettingsModalProps) {
   const [current, setCurrent] = useState<AiSettings>(AI_SETTINGS_EMPTY);
   const [baseUrl, setBaseUrl] = useState('');
   const [model, setModel] = useState('');
+  const [imageModel, setImageModel] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -89,6 +90,7 @@ export function SettingsModal({ onClose, onChanged }: SettingsModalProps) {
       setCurrent(settings);
       setBaseUrl(settings.baseUrl);
       setModel(settings.model);
+      setImageModel(settings.imageModel || '');
       setLoading(false);
     })();
     return () => {
@@ -110,6 +112,7 @@ export function SettingsModal({ onClose, onChanged }: SettingsModalProps) {
       baseUrl: url,
       apiKey: apiKey.trim() || undefined,
       model: model.trim(),
+      imageModel: imageModel.trim(),
     });
     if (!mountedRef.current) return;
     setBusy(false);
@@ -142,8 +145,8 @@ export function SettingsModal({ onClose, onChanged }: SettingsModalProps) {
         <span className="modal-kicker">Settings</span>
         <h2 className="modal-title">Connect AI.</h2>
         <p className="modal-blurb">
-          Set the provider once. Every AI tool in Facet uses this connection. Use any
-          OpenAI-compatible API.
+          Set the provider once. Every AI tool in Facet uses this connection: Edit AI, Enhance,
+          Restore, Upscale, Background, and Face swap. Use any OpenAI-compatible API.
         </p>
       </div>
 
@@ -165,7 +168,8 @@ export function SettingsModal({ onClose, onChanged }: SettingsModalProps) {
             }}
           />
           <span className="field-hint">
-            Full OpenAI-compatible address, including <code>/v1</code>.
+            Full OpenAI-compatible address, including <code>/v1</code>. Chat, vision, and image
+            models are found on this one API.
           </span>
         </label>
 
@@ -197,14 +201,14 @@ export function SettingsModal({ onClose, onChanged }: SettingsModalProps) {
 
         <label className="field">
           <span className="field-label">
-            Model <span className="field-optional">optional</span>
+            Chat model <span className="field-optional">optional</span>
           </span>
           <input
             className="field-input"
             type="text"
             autoComplete="off"
             spellCheck={false}
-            placeholder="Auto — first model the provider lists"
+            placeholder="Auto — first model the provider lists (use a vision model for best results)"
             value={model}
             disabled={loading || busy}
             onChange={(event) => {
@@ -212,6 +216,31 @@ export function SettingsModal({ onClose, onChanged }: SettingsModalProps) {
               setError(null);
             }}
           />
+          <span className="field-hint">
+            Plans edits and tool settings from your photo and prompt.
+          </span>
+        </label>
+
+        <label className="field">
+          <span className="field-label">
+            Image model <span className="field-optional">optional</span>
+          </span>
+          <input
+            className="field-input"
+            type="text"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="Auto — first image model the provider lists"
+            value={imageModel}
+            disabled={loading || busy}
+            onChange={(event) => {
+              setImageModel(event.target.value);
+              setError(null);
+            }}
+          />
+          <span className="field-hint">
+            Used by Face swap, Background, and AI Restore when the provider has an image model.
+          </span>
         </label>
 
         <div className="settings-source">
@@ -261,7 +290,8 @@ export function SettingsModal({ onClose, onChanged }: SettingsModalProps) {
         Saved only on this PC: <code>%APPDATA%\Facet\facet-ai.json</code> in the desktop app,
         or <code>.facet-ai.json</code> on the local dev server. The key stays on the server side
         and is never sent to the screen, exported, or committed. Environment values are the
-        fallback when nothing is saved.
+        fallback when nothing is saved. AI tools send a small preview copy of the photo to this
+        provider. Local fallbacks run on this PC when AI is offline.
       </p>
     </Modal>
   );
@@ -519,7 +549,7 @@ export function ExportModal({ photo, onClose, onExported }: ExportModalProps) {
           <strong>{photo.name}</strong>
           <span>
             {includeEdits ? 'Edited frame' : 'Original frame'} · {photo.width} × {photo.height} px
-            source
+            current
           </span>
         </span>
         <span className="export-ready">
@@ -593,7 +623,7 @@ export function ExportModal({ photo, onClose, onExported }: ExportModalProps) {
       <div className="export-include">
         <Toggle
           label="Include my adjustments"
-          description="Bake in light, color, crispness, and the demo restore."
+          description="Bake in tone edits, AI results, and tool renders."
           checked={includeEdits}
           onChange={setIncludeEdits}
         />

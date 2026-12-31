@@ -7,6 +7,7 @@ import { ToastStack } from './components/ui';
 import { ToolRail } from './components/ToolRail';
 import { TopBar } from './components/TopBar';
 import {
+  BACKGROUND_PRESETS,
   DEFAULT_TOOL_SETTINGS,
   ENHANCE_PRESET,
   FACE_SOURCES,
@@ -18,10 +19,25 @@ import {
   AI_CHECKING,
   fetchAiStatus,
   generateAiEdit,
+  generateAiImage,
+  generateAiPlan,
   type AiEditResult,
+  type AiPlanResult,
   type AiStatus,
 } from './lib/ai';
 import { buildCssFilter, computeHistogram, loadImage, resultSource } from './lib/image';
+import {
+  applyLocalBackground,
+  applyLocalRestore,
+  applyLocalUpscale,
+  dataUrlToBlobUrl,
+  downscaleForAi,
+  imageSrcForAi,
+  toneOf,
+  type BackgroundPlan,
+  type RestorePlan,
+  type UpscalePlan,
+} from './lib/tools';
 import type {
   Edits,
   FaceSource,
@@ -36,23 +52,25 @@ import type {
 
 const MAX_HISTORY = 24;
 
-type JobKind =
-  | 'enhance'
-  | 'face-placeholder'
-  | 'restore-demo'
-  | 'restore-placeholder'
-  | 'upscale'
-  | 'background-placeholder';
-
-interface JobPlan {
-  kind: JobKind;
-  title: string;
-  steps: string[];
-  kicker: string;
-  hint: string;
-}
-
 const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
+
+const TOOL_JOB_TITLES: Record<ToolId, string> = {
+  edit: 'Editing photo',
+  enhance: 'Enhancing photo',
+  face: 'Face swap',
+  restore: 'Restoring photo',
+  upscale: 'Upscaling photo',
+  background: 'Replacing background',
+};
+
+function settingsForTool(settings: ToolSettings, tool: ToolId): Record<string, unknown> {
+  if (tool === 'enhance') return { ...settings.enhance };
+  if (tool === 'face') return { ...settings.face };
+  if (tool === 'restore') return { ...settings.restore };
+  if (tool === 'upscale') return { ...settings.upscale };
+  if (tool === 'background') return { ...settings.background };
+  return {};
+}
 
 // Some drag sources (for example file managers on Windows) send an empty MIME
 // type. Fall back to the file extension so those photos still import.
@@ -74,16 +92,19 @@ function cloneSettings(): ToolSettings {
 }
 
 function noteFor(tool: ToolId, photo: Photo): string | null {
-  if (tool === 'face') return 'Face swap is a placeholder · no face is changed';
-  if (tool === 'background') return 'Background removal is a placeholder · scene unchanged';
+  if (tool === 'face') {
+    return photo.edits.faceSwapPreview ? 'AI face swap applied · drag Compare to inspect' : null;
+  }
+  if (tool === 'background') {
+    return photo.edits.bgPreset !== 'original'
+      ? 'Background replaced · drag Compare to inspect'
+      : null;
+  }
   if (tool === 'upscale') {
-    return photo.edits.upscaled
-      ? '4K export preview ready · AI detail model is a placeholder'
-      : 'AI detail model is a placeholder · 4K resize works now';
+    return photo.edits.upscaled ? 'Upscaled result ready · export to save it' : null;
   }
   if (tool === 'restore') {
-    if (!photo.restoredSrc) return 'Restore model is a placeholder for this photo';
-    if (photo.edits.restored) return 'Demo restored frame · model slot for imported photos';
+    return photo.edits.restored ? 'Restored result live · drag Compare to inspect' : null;
   }
   return null;
 }
@@ -203,6 +224,21 @@ export default function App() {
     [commitPhotos],
   );
 
+  const commitPhotoPatch = useCallback(
+    (photoId: string, patch: Partial<Photo>) => {
+      const next = photosRef.current.map((photo) =>
+        photo.id === photoId ? { ...photo, ...patch } : photo,
+      );
+      commitPhotos(next);
+    },
+    [commitPhotos],
+  );
+
+  const trackUrl = useCallback((url: string) => {
+    importedUrlsRef.current.push(url);
+    return url;
+  }, []);
+
   const undo = useCallback(() => {
     if (past.length === 0) return;
     const previous = past[past.length - 1];
@@ -313,14 +349,7 @@ export default function App() {
   }, [refreshAi]);
 
   const handleCopyEdits = () => {
-    const current = activePhoto.edits;
-    setCopiedTone({
-      exposure: current.exposure,
-      contrast: current.contrast,
-      warmth: current.warmth,
-      vibrance: current.vibrance,
-      sharpen: current.sharpen,
-    });
+    setCopiedTone(toneOf(activePhoto.edits));
     pushToast('Tone settings copied. Paste them onto any photo.', 'info');
   };
 
@@ -340,17 +369,18 @@ export default function App() {
 
   const handleAiEdit = async (prompt: string): Promise<AiEditResult> => {
     const targetId = activePhoto.id;
-    const current: ToneSettings = {
-      exposure: activePhoto.edits.exposure,
-      contrast: activePhoto.edits.contrast,
-      warmth: activePhoto.edits.warmth,
-      vibrance: activePhoto.edits.vibrance,
-      sharpen: activePhoto.edits.sharpen,
-    };
+    const current: ToneSettings = toneOf(activePhoto.edits);
+
+    let image: string | undefined;
+    try {
+      image = await downscaleForAi(activePhoto, 768);
+    } catch {
+      image = undefined;
+    }
 
     let result: AiEditResult;
     try {
-      result = await generateAiEdit({ prompt, current });
+      result = await generateAiEdit({ prompt, current, image });
     } catch {
       result = {
         ok: false,
@@ -364,7 +394,18 @@ export default function App() {
       if (latest) {
         const suggestions = result.adjustments;
         const changed = (
-          ['exposure', 'contrast', 'warmth', 'vibrance', 'sharpen'] as const
+          [
+            'exposure',
+            'contrast',
+            'highlights',
+            'shadows',
+            'warmth',
+            'tint',
+            'vibrance',
+            'fade',
+            'vignette',
+            'sharpen',
+          ] as const
         ).some((key) => suggestions[key] !== latest.edits[key]);
         if (changed) {
           commitEdits(targetId, { ...suggestions, enhanced: true });
@@ -450,158 +491,359 @@ export default function App() {
         subtitle: 'Custom identity',
         src,
       });
-      pushToast('Source identity updated. The swap model is still a placeholder.', 'info');
+      pushToast('Source identity updated. Run face swap to use it.', 'info');
     } catch {
       URL.revokeObjectURL(src);
       pushToast('That face photo could not be opened. Use a JPG, PNG, or WebP file.', 'warn');
     }
   };
 
-  /* ---------- AI placeholder jobs and local preview jobs ---------- */
-
-  const finishJob = (kind: JobKind, photoId: string) => {
-    if (kind === 'enhance') {
-      commitEdits(photoId, { ...ENHANCE_PRESET, enhanced: true });
-      pushToast('Auto enhance applied on this PC.', 'ok');
-      return;
-    }
-    if (kind === 'upscale') {
-      commitEdits(photoId, { upscaled: true });
-      pushToast(
-        '4K preview ready. Export at 4K to resize this frame. AI detail reconstruction is a placeholder.',
-        'ok',
-      );
-      return;
-    }
-    if (kind === 'restore-demo') {
-      commitEdits(photoId, { restored: true });
-      pushToast(
-        'Demo restore applied. Drag the Compare handle to inspect it. Imported photos need the model.',
-        'ok',
-      );
-      return;
-    }
-    if (kind === 'face-placeholder') {
-      pushToast('Face swap is a placeholder. No face pixels were changed.', 'warn');
-      return;
-    }
-    if (kind === 'background-placeholder') {
-      pushToast('Background replacement is a placeholder. The scene is unchanged.', 'warn');
-      return;
-    }
-    pushToast(
-      'Restore is a placeholder for this photo. Only the bundled archive sample has a demo result.',
-      'warn',
-    );
-  };
-
-  const buildPlan = (tool: ToolId, photo: Photo): JobPlan => {
-    if (tool === 'enhance') {
-      return {
-        kind: 'enhance',
-        title: 'Enhancing photo',
-        steps: ['Reading light and color', 'Protecting natural skin texture', 'Balancing tone and detail'],
-        kicker: 'On-device preview',
-        hint: 'Local processing',
-      };
-    }
-    if (tool === 'face') {
-      return {
-        kind: 'face-placeholder',
-        title: 'Face swap preview',
-        steps: [
-          'Detecting the target face',
-          'Embedding the source identity',
-          'Matching skin tone and light',
-          'Blending texture',
-        ],
-        kicker: 'Placeholder run',
-        hint: 'Model not connected',
-      };
-    }
-    if (tool === 'restore') {
-      if (photo.restoredSrc) {
-        return {
-          kind: 'restore-demo',
-          title: 'Restoring archive print',
-          steps: [
-            'Mapping creases, dust, and scratches',
-            'Rebuilding the print surface',
-            'Recovering facial detail',
-            'Balancing faded tones',
-          ],
-          kicker: 'Demo run',
-          hint: 'Bundled result frame',
-        };
-      }
-      return {
-        kind: 'restore-placeholder',
-        title: 'Restoring photo',
-        steps: [
-          'Scanning for damage',
-          'Checking the restore model slot',
-          'Preparing the result',
-        ],
-        kicker: 'Placeholder run',
-        hint: 'Model not connected',
-      };
-    }
-    if (tool === 'upscale') {
-      return {
-        kind: 'upscale',
-        title: 'Preparing 4K preview',
-        steps: ['Analyzing edges and texture', 'Estimating detail at 4K', 'Finishing the preview'],
-        kicker: 'On-device preview',
-        hint: 'Resize now · AI detail slot empty',
-      };
-    }
-    return {
-      kind: 'background-placeholder',
-      title: 'Replacing background',
-      steps: [
-        'Separating subject from the scene',
-        'Refining hair and edge detail',
-        'Matching light and shadow',
-      ],
-      kicker: 'Placeholder run',
-      hint: 'Model not connected',
-    };
-  };
+  /* ---------- AI tool jobs (AI plan + image model + local fallback) ---------- */
 
   const runJob = async (tool: ToolId) => {
     if (job) return;
     const photo = photosRef.current.find((item) => item.id === activePhoto.id) ?? photosRef.current[0];
-    const plan = buildPlan(tool, photo);
+    if (!photo) return;
     const token = ++jobTokenRef.current;
-    const total = plan.steps.length;
+    const alive = () => token === jobTokenRef.current;
+    const setStep = (title: string, step: string, progress: number, kicker: string, hint: string) => {
+      if (!alive()) return;
+      setJob({ title, step, progress, kicker, hint });
+    };
 
-    setJob({
-      title: plan.title,
-      step: plan.steps[0],
-      progress: 8,
-      kicker: plan.kicker,
-      hint: plan.hint,
-    });
+    setStep(
+      TOOL_JOB_TITLES[tool],
+      'Reading the photo',
+      8,
+      aiStatus.state === 'connected' ? 'AI + on-device' : 'On-device',
+      aiStatus.state === 'connected' ? aiStatus.model || 'AI connected' : 'Local fallback',
+    );
 
-    for (let index = 0; index < total; index += 1) {
-      setJob((current) =>
-        current
-          ? {
-              ...current,
-              step: plan.steps[index],
-              progress: Math.round(8 + (index / total) * 84),
+    try {
+      // Ask the one configured AI API for a plan when it is connected.
+      // Local tools still run when AI is offline or the provider fails.
+      let plan: AiPlanResult | null = null;
+      if (aiStatus.state === 'connected') {
+        setStep(TOOL_JOB_TITLES[tool], 'AI is looking at the photo', 16, 'AI plan', aiStatus.model || '');
+        try {
+          const image = await downscaleForAi(photo, 768);
+          plan = await generateAiPlan({
+            tool,
+            image,
+            current: toneOf(photo.edits),
+            settings: settingsForTool(settings, tool),
+          });
+        } catch {
+          plan = null;
+        }
+        if (!alive()) return;
+        if (!plan || !plan.ok) plan = null;
+      }
+
+      if (tool === 'enhance') {
+        setStep(
+          'Enhancing photo',
+          'Balancing light, color, and detail',
+          60,
+          plan ? 'AI plan' : 'On-device',
+          'Tone edits',
+        );
+        const adjustments: ToneSettings = plan?.adjustments ?? ENHANCE_PRESET;
+        commitEdits(photo.id, { ...adjustments, enhanced: true });
+        await wait(180);
+        if (!alive()) return;
+        setJob(null);
+        pushToast(
+          plan
+            ? `AI enhance applied${plan.title ? `: ${plan.title}` : ''}.`
+            : 'Auto enhance applied on this PC.',
+          'ok',
+        );
+        return;
+      }
+
+      if (tool === 'restore') {
+        const planned = (plan?.settings ?? {}) as unknown as Partial<RestorePlan>;
+        const nextSettings: RestorePlan = { ...DEFAULT_TOOL_SETTINGS.restore, ...planned };
+        setSettings((current) => ({ ...current, restore: { ...nextSettings } }));
+
+        if (photo.restoredSrc) {
+          setStep(
+            'Restoring archive print',
+            'Applying the restored frame',
+            70,
+            'Bundled demo',
+            'Restored frame',
+          );
+          await wait(220);
+          if (!alive()) return;
+          commitEdits(photo.id, { restored: true });
+          setJob(null);
+          pushToast('Restored frame applied. Drag Compare to inspect it.', 'ok');
+          return;
+        }
+
+        setStep(
+          'Restoring photo',
+          'Repairing fade, dust, and detail',
+          45,
+          plan ? 'AI + on-device' : 'On-device',
+          'Restore',
+        );
+        let nextUrl = '';
+        let aiImageUsed = false;
+        if (plan) {
+          try {
+            const sourceData = await imageSrcForAi(resultSource(photo, true), 1400);
+            const result = await generateAiImage({
+              prompt: `Restore this old damaged photo. ${
+                plan.imagePrompt ||
+                'Repair scratches, creases, dust, and fading. Recover natural facial detail and color while keeping the same person, composition, and framing.'
+              }`,
+              images: [sourceData],
+              width: photo.width,
+              height: photo.height,
+            });
+            if (result.ok && result.image) {
+              nextUrl = await dataUrlToBlobUrl(result.image);
+              aiImageUsed = true;
             }
-          : current,
-      );
-      await wait(index === 0 ? 380 : 560);
-      if (token !== jobTokenRef.current) return;
-    }
+          } catch {
+            nextUrl = '';
+          }
+        }
+        if (!alive()) {
+          if (nextUrl) URL.revokeObjectURL(nextUrl);
+          return;
+        }
+        if (!nextUrl) {
+          setStep(
+            'Restoring photo',
+            'Finishing the restored frame',
+            75,
+            'On-device',
+            'Restore',
+          );
+          const local = await applyLocalRestore(
+            photo,
+            nextSettings,
+            plan?.adjustments ?? null,
+          );
+          nextUrl = local.url;
+        }
+        if (!alive()) {
+          URL.revokeObjectURL(nextUrl);
+          return;
+        }
+        trackUrl(nextUrl);
+        const latest = photosRef.current.find((item) => item.id === photo.id);
+        if (!latest) {
+          URL.revokeObjectURL(nextUrl);
+          return;
+        }
+        commitPhotoPatch(photo.id, {
+          aiSrc: nextUrl,
+          edits: { ...latest.edits, restored: true },
+        });
+        setJob(null);
+        pushToast(
+          aiImageUsed
+            ? 'AI restore applied. Drag Compare to inspect it.'
+            : 'Restored on this PC. Drag Compare to inspect it.',
+          'ok',
+        );
+        return;
+      }
 
-    setJob((current) => (current ? { ...current, progress: 100, step: 'Finishing up' } : current));
-    await wait(300);
-    if (token !== jobTokenRef.current) return;
-    setJob(null);
-    finishJob(plan.kind, photo.id);
+      if (tool === 'upscale') {
+        const planned = (plan?.settings ?? {}) as unknown as Partial<UpscalePlan>;
+        const nextSettings: UpscalePlan = { ...DEFAULT_TOOL_SETTINGS.upscale, ...planned };
+        setSettings((current) => ({ ...current, upscale: { ...nextSettings } }));
+        setStep(
+          'Upscaling to 4K',
+          'Estimating detail and smoothing noise',
+          55,
+          plan ? 'AI + on-device' : 'On-device',
+          'Up to 4K',
+        );
+        const local = await applyLocalUpscale(photo, nextSettings);
+        if (!alive()) {
+          URL.revokeObjectURL(local.url);
+          return;
+        }
+        trackUrl(local.url);
+        const latest = photosRef.current.find((item) => item.id === photo.id);
+        if (!latest) {
+          URL.revokeObjectURL(local.url);
+          return;
+        }
+        commitPhotoPatch(photo.id, {
+          aiSrc: local.url,
+          width: local.width,
+          height: local.height,
+          edits: { ...latest.edits, upscaled: true },
+        });
+        setJob(null);
+        pushToast(
+          `Upscaled to ${local.width} × ${local.height} px${plan ? ' with AI settings' : ''}.`,
+          'ok',
+        );
+        return;
+      }
+
+      if (tool === 'background') {
+        const planned = (plan?.settings ?? {}) as unknown as Partial<BackgroundPlan>;
+        const nextSettings: BackgroundPlan = {
+          ...DEFAULT_TOOL_SETTINGS.background,
+          ...planned,
+        };
+        if (!planned.preset) nextSettings.preset = settings.background.preset;
+        if (nextSettings.preset === 'original') nextSettings.preset = 'clay';
+        setSettings((current) => ({ ...current, background: { ...nextSettings } }));
+        const preset =
+          BACKGROUND_PRESETS.find((item) => item.id === nextSettings.preset) ??
+          BACKGROUND_PRESETS[1];
+        setStep(
+          'Replacing background',
+          'Separating the subject and building the scene',
+          45,
+          plan ? 'AI plan' : 'On-device',
+          preset.label,
+        );
+        let nextUrl = '';
+        let aiImageUsed = false;
+        if (plan) {
+          try {
+            const sourceData = await downscaleForAi(photo, 1200);
+            const result = await generateAiImage({
+              prompt:
+                plan.imagePrompt ||
+                `Replace the background of this photo with a ${preset.label} studio backdrop (${preset.note}). Keep the subject exactly the same: same face, hair, clothing, pose, and lighting. Use clean natural edges and a soft contact shadow.`,
+              images: [sourceData],
+              width: photo.width,
+              height: photo.height,
+            });
+            if (result.ok && result.image) {
+              nextUrl = await dataUrlToBlobUrl(result.image);
+              aiImageUsed = true;
+            }
+          } catch {
+            nextUrl = '';
+          }
+        }
+        if (!alive()) {
+          if (nextUrl) URL.revokeObjectURL(nextUrl);
+          return;
+        }
+        if (!nextUrl) {
+          setStep(
+            'Replacing background',
+            'Blending subject and backdrop',
+            70,
+            'On-device',
+            preset.label,
+          );
+          const local = await applyLocalBackground(photo, nextSettings, {
+            label: preset.label,
+            image: preset.image,
+            stops: preset.stops,
+          });
+          nextUrl = local.url;
+        }
+        if (!alive()) {
+          URL.revokeObjectURL(nextUrl);
+          return;
+        }
+        trackUrl(nextUrl);
+        const latest = photosRef.current.find((item) => item.id === photo.id);
+        if (!latest) {
+          URL.revokeObjectURL(nextUrl);
+          return;
+        }
+        commitPhotoPatch(photo.id, {
+          aiSrc: nextUrl,
+          edits: { ...latest.edits, bgPreset: nextSettings.preset },
+        });
+        setJob(null);
+        pushToast(
+          aiImageUsed
+            ? 'AI background applied. Drag Compare to inspect it.'
+            : `Background replaced on this PC (${preset.label}). Drag Compare to inspect it.`,
+          'ok',
+        );
+        return;
+      }
+
+      if (tool === 'face') {
+        const planned = (plan?.settings ?? {}) as unknown as Partial<ToolSettings['face']>;
+        const nextSettings = { ...DEFAULT_TOOL_SETTINGS.face, ...planned };
+        setSettings((current) => ({ ...current, face: { ...nextSettings } }));
+        if (aiStatus.state !== 'connected') {
+          setJob(null);
+          pushToast('Face swap needs AI. Add your provider in AI settings, then run again.', 'warn');
+          return;
+        }
+        setStep(
+          'Face swap',
+          'Embedding both faces and matching light',
+          45,
+          'AI + image model',
+          `${nextSettings.identity}% identity`,
+        );
+        let nextUrl = '';
+        try {
+          const [targetData, sourceData] = await Promise.all([
+            downscaleForAi(photo, 1200),
+            imageSrcForAi(faceSource.src, 1200),
+          ]);
+          const result = await generateAiImage({
+            prompt:
+              plan?.imagePrompt ||
+              'Swap the face of the person in the first image with the face of the person in the second image. Keep the pose, expression, hair, clothing, lighting, and background of the first image. Match skin tone and blend naturally.',
+            images: [targetData, sourceData],
+            width: photo.width,
+            height: photo.height,
+          });
+          if (!result.ok || !result.image) {
+            setJob(null);
+            pushToast(result.error || 'The AI provider could not run the face swap.', 'warn');
+            return;
+          }
+          nextUrl = await dataUrlToBlobUrl(result.image);
+        } catch {
+          setJob(null);
+          pushToast('The AI provider could not run the face swap.', 'warn');
+          return;
+        }
+        if (!alive()) {
+          URL.revokeObjectURL(nextUrl);
+          return;
+        }
+        trackUrl(nextUrl);
+        const latest = photosRef.current.find((item) => item.id === photo.id);
+        if (!latest) {
+          URL.revokeObjectURL(nextUrl);
+          return;
+        }
+        commitPhotoPatch(photo.id, {
+          aiSrc: nextUrl,
+          edits: { ...latest.edits, faceSwapPreview: true },
+        });
+        setJob(null);
+        pushToast(
+          `Face swap applied${plan?.title ? `: ${plan.title}` : ''}. Drag Compare to inspect it.`,
+          'ok',
+        );
+        return;
+      }
+    } catch (error) {
+      if (!alive()) return;
+      setJob(null);
+      pushToast(
+        error instanceof Error ? error.message : 'The tool could not finish this photo.',
+        'warn',
+      );
+    }
   };
 
   /* ---------- Wiring ---------- */

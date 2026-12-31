@@ -14,10 +14,30 @@ const clamp = (value: number, min: number, max: number) => Math.min(max, Math.ma
  * the 2D canvas exporter, so the saved file matches the screen.
  */
 export function buildCssFilter(edits: Edits): string {
-  // Neutral tone values need no filter pass at all.
-  if (!edits.exposure && !edits.contrast && !edits.warmth && !edits.vibrance) return 'none';
-  const exposure = 1 + (edits.exposure / 100) * 0.42;
-  const contrast = 1 + (edits.contrast / 100) * 0.48;
+  // Neutral tone values need no filter pass at all. Tint, fade, and vignette
+  // are drawn as overlays in both the preview and the exporter.
+  if (
+    !edits.exposure &&
+    !edits.contrast &&
+    !edits.highlights &&
+    !edits.shadows &&
+    !edits.warmth &&
+    !edits.vibrance
+  ) {
+    return 'none';
+  }
+  const exposureBase = 1 + (edits.exposure / 100) * 0.42;
+  const shadowsBase = 1 + ((edits.shadows || 0) / 100) * 0.14;
+  const highlightsBase = 1 + ((edits.highlights || 0) / 100) * 0.1;
+  const exposure = Math.max(0.1, exposureBase * shadowsBase * highlightsBase);
+  const contrast = clamp(
+    1 +
+      (edits.contrast / 100) * 0.48 +
+      ((edits.highlights || 0) / 100) * 0.12 -
+      ((edits.shadows || 0) / 100) * 0.1,
+    0.2,
+    2.5,
+  );
   // Negative vibrance reaches true black and white at -100; positive vibrance is gentler.
   const vibrance = Math.max(0, 1 + (edits.vibrance / 100) * (edits.vibrance >= 0 ? 0.65 : 1));
   const warmth = clamp(edits.warmth / 100, -1, 1);
@@ -37,18 +57,92 @@ export function buildCssFilter(edits: Edits): string {
 }
 
 export function hasVisibleEdits(edits: Edits): boolean {
-  return (
-    edits.exposure !== 0 ||
-    edits.contrast !== 0 ||
-    edits.warmth !== 0 ||
-    edits.vibrance !== 0 ||
-    edits.sharpen !== 0
+  return Boolean(
+    edits.exposure ||
+      edits.contrast ||
+      edits.highlights ||
+      edits.shadows ||
+      edits.warmth ||
+      edits.tint ||
+      edits.vibrance ||
+      edits.fade ||
+      edits.vignette ||
+      edits.sharpen,
+  );
+}
+
+/** True when a tool result image is currently shown for this photo. */
+export function hasToolResult(edits: Edits): boolean {
+  return Boolean(
+    edits.restored || edits.upscaled || edits.faceSwapPreview || edits.bgPreset !== 'original',
   );
 }
 
 export function resultSource(photo: Photo, includeEdits: boolean): string {
-  if (includeEdits && photo.edits.restored && photo.restoredSrc) return photo.restoredSrc;
+  if (includeEdits) {
+    if (photo.aiSrc && hasToolResult(photo.edits)) return photo.aiSrc;
+    if (photo.edits.restored && photo.restoredSrc) return photo.restoredSrc;
+  }
   return photo.src;
+}
+
+/** Overlay settings derived from fade, tint, and vignette. */
+export interface OverlaySettings {
+  fadeAlpha: number;
+  tintColor: string;
+  tintAlpha: number;
+  vignetteAlpha: number;
+}
+
+export function overlaySettings(edits: Edits): OverlaySettings {
+  const fade = clamp((edits.fade || 0) / 100, 0, 1);
+  const tint = clamp((edits.tint || 0) / 100, -1, 1);
+  const vignette = clamp((edits.vignette || 0) / 100, 0, 1);
+  return {
+    fadeAlpha: fade * 0.2,
+    tintColor: tint >= 0 ? 'rgb(255, 60, 190)' : 'rgb(40, 230, 140)',
+    tintAlpha: Math.abs(tint) * 0.34,
+    vignetteAlpha: vignette * 0.55,
+  };
+}
+
+/** Applies fade, tint, and vignette overlays to a canvas context. */
+export function applyOverlays(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  edits: Edits,
+): void {
+  const overlay = overlaySettings(edits);
+  const previous = ctx.globalCompositeOperation;
+  if (overlay.fadeAlpha > 0.001) {
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = `rgba(255, 246, 232, ${overlay.fadeAlpha.toFixed(4)})`;
+    ctx.fillRect(0, 0, width, height);
+  }
+  if (overlay.tintAlpha > 0.001) {
+    ctx.globalCompositeOperation = 'soft-light';
+    ctx.fillStyle = overlay.tintColor.replace('rgb', 'rgba').replace(')', `, ${overlay.tintAlpha.toFixed(4)})`);
+    ctx.fillRect(0, 0, width, height);
+  }
+  if (overlay.vignetteAlpha > 0.001) {
+    ctx.globalCompositeOperation = 'source-over';
+    const radius = Math.hypot(width, height) / 2;
+    const gradient = ctx.createRadialGradient(
+      width / 2,
+      height / 2,
+      radius * 0.4,
+      width / 2,
+      height / 2,
+      radius,
+    );
+    gradient.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    gradient.addColorStop(0.65, `rgba(0, 0, 0, ${(overlay.vignetteAlpha * 0.35).toFixed(4)})`);
+    gradient.addColorStop(1, `rgba(0, 0, 0, ${overlay.vignetteAlpha.toFixed(4)})`);
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, width, height);
+  }
+  ctx.globalCompositeOperation = previous;
 }
 
 export function loadImage(src: string): Promise<HTMLImageElement> {
@@ -250,6 +344,8 @@ export async function renderExport(photo: Photo, options: RenderOptions): Promis
   if (editable && photo.edits.sharpen > 0) {
     applySharpen(ctx, width, height, photo.edits.sharpen);
   }
+
+  if (editable) applyOverlays(ctx, width, height, photo.edits);
 
   const blob = await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob(

@@ -36,13 +36,23 @@ interface EditPanelProps {
   onOpenSettings: () => void;
 }
 
-const TONE_CONTROLS = [
+const TONE_LIGHT = [
   { key: 'exposure', label: 'Exposure', min: -100, max: 100, signed: true },
   { key: 'contrast', label: 'Contrast', min: -100, max: 100, signed: true },
+  { key: 'highlights', label: 'Highlights', min: -100, max: 100, signed: true },
+  { key: 'shadows', label: 'Shadows', min: -100, max: 100, signed: true },
   { key: 'warmth', label: 'Warmth', min: -100, max: 100, signed: true },
+  { key: 'tint', label: 'Tint', min: -100, max: 100, signed: true },
+] as const;
+
+const TONE_COLOR = [
   { key: 'vibrance', label: 'Vibrance', min: -100, max: 100, signed: true },
+  { key: 'fade', label: 'Fade', min: 0, max: 100, signed: false },
+  { key: 'vignette', label: 'Vignette', min: 0, max: 100, signed: false },
   { key: 'sharpen', label: 'Sharpness', min: 0, max: 100, signed: false },
 ] as const;
+
+const TONE_CONTROLS = [...TONE_LIGHT, ...TONE_COLOR];
 
 const AI_SUGGESTIONS = [
   'Warm golden hour light',
@@ -50,6 +60,9 @@ const AI_SUGGESTIONS = [
   'Moody, cool film look',
   'Clean black and white',
   'Crisp studio detail',
+  'Lift the shadows and tone down highlights',
+  'Add a soft faded film finish',
+  'Cool the light and add a soft vignette',
 ];
 
 function signedValue(value: number): string {
@@ -105,17 +118,19 @@ export function EditPanel({
 
   const edits = photo.edits;
   const activeTones = TONE_CONTROLS.filter((control) => edits[control.key] !== 0);
-  const extraActive = (edits.restored ? 1 : 0) + (edits.upscaled ? 1 : 0);
+  const extraActive =
+    (edits.restored ? 1 : 0) +
+    (edits.upscaled ? 1 : 0) +
+    (edits.faceSwapPreview ? 1 : 0) +
+    (edits.bgPreset !== 'original' ? 1 : 0);
   const activeCount = activeTones.length + extraActive;
   const hasEdits = Boolean(
-    edits.exposure ||
-      edits.contrast ||
-      edits.warmth ||
-      edits.vibrance ||
-      edits.sharpen ||
+    TONE_CONTROLS.some((control) => edits[control.key] !== 0) ||
       edits.restored ||
       edits.enhanced ||
-      edits.upscaled,
+      edits.upscaled ||
+      edits.faceSwapPreview ||
+      edits.bgPreset !== 'original',
   );
   const selectedLook = LOOK_PRESETS.find((look) =>
     TONE_CONTROLS.every((control) => look.edits[control.key] === edits[control.key]),
@@ -236,8 +251,24 @@ export function EditPanel({
             </div>
           </Section>
 
-          <Section title="Fine controls" aside="Live preview">
-            {TONE_CONTROLS.map((control) => (
+          <Section title="Light" aside="Live preview">
+            {TONE_LIGHT.map((control) => (
+              <RangeControl
+                key={control.key}
+                label={control.label}
+                value={edits[control.key]}
+                min={control.min}
+                max={control.max}
+                signed={control.signed}
+                onChange={(value) => onEdit({ [control.key]: value })}
+                onBegin={onEditBegin}
+                onEnd={onEditEnd}
+              />
+            ))}
+          </Section>
+
+          <Section title="Color and finish" aside="Live preview">
+            {TONE_COLOR.map((control) => (
               <RangeControl
                 key={control.key}
                 label={control.label}
@@ -290,11 +321,35 @@ export function EditPanel({
                   <button
                     type="button"
                     className="edit-chip"
-                    title="Clear the 4K preview flag"
-                    aria-label="Remove 4K preview"
+                    title="Hide the upscaled result"
+                    aria-label="Remove upscale result"
                     onClick={() => onCommitEdit({ upscaled: false })}
                   >
-                    <span>4K preview</span>
+                    <span>Upscaled</span>
+                    <X size={11} aria-hidden="true" />
+                  </button>
+                ) : null}
+                {edits.faceSwapPreview ? (
+                  <button
+                    type="button"
+                    className="edit-chip"
+                    title="Hide the AI face swap result"
+                    aria-label="Remove face swap result"
+                    onClick={() => onCommitEdit({ faceSwapPreview: false })}
+                  >
+                    <span>Face result</span>
+                    <X size={11} aria-hidden="true" />
+                  </button>
+                ) : null}
+                {edits.bgPreset !== 'original' ? (
+                  <button
+                    type="button"
+                    className="edit-chip"
+                    title="Hide the new background"
+                    aria-label="Remove background result"
+                    onClick={() => onCommitEdit({ bgPreset: 'original' })}
+                  >
+                    <span>New background</span>
                     <X size={11} aria-hidden="true" />
                   </button>
                 ) : null}
@@ -337,7 +392,7 @@ export function EditPanel({
           </div>
           <p className="action-hint">
             <ShieldCheck size={12} aria-hidden="true" /> Tone edits run on this PC. AI requests send
-            only your prompt and slider values, never the photo.
+            a small preview copy of the photo and your slider values to your provider.
           </p>
         </div>
       ) : (
@@ -353,7 +408,10 @@ export function EditPanel({
             </span>
             <span className="ai-head-copy">
               <strong>Edit with words</strong>
-              <span>Describe the mood or light. AI turns it into tone settings you can refine.</span>
+              <span>
+                Describe the mood or light. AI sees the photo and turns your words into tone settings
+                you can refine.
+              </span>
             </span>
           </div>
 
@@ -463,8 +521,9 @@ export function EditPanel({
           </button>
 
           <p className="ai-disclaimer" id="ai-edit-hint">
-            AI sets the same five controls you see in Manual. It cannot add, remove, or move objects.
-            Only your prompt and tone values are sent, not the photo.
+            AI looks at a small copy of the photo and sets all ten controls in Manual: light, color,
+            fade, vignette, and sharpness. For background, face, restore, or upscale, use those
+            tools in the left rail.
           </p>
 
           <div className="ai-results" ref={resultRef}>

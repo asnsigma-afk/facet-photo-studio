@@ -1,8 +1,22 @@
 # Facet — Photo Studio
 
-Facet is a free, open-source AI photo editor for Windows 11. It pairs a warm, local darkroom workspace with an optional AI edit assistant.
+Facet is a free, open-source AI photo editor for Windows 11. It pairs a warm, local darkroom workspace with AI tools that share one provider connection.
 
 **Version:** v2.1 (package `2.1.0`) · **License:** MIT · **Platform:** Windows 11 x64
+
+## AI tools update
+
+- **All AI tools use one connection.** Edit AI, Enhance, Restore, Upscale, Background, and Face swap share the base URL, key, and models from AI settings (or environment values).
+- **AI can see the photo.** Each tool sends a small preview copy of the photo to the provider's vision model, plans the change, then applies it.
+- **Edit AI sets ten controls:** exposure, contrast, highlights, shadows, warmth, tint, vibrance, fade, vignette, and sharpness. All ten work in the preview, histogram, undo, and export.
+- **Enhance** asks AI for a natural tone plan when connected, or uses the local preset.
+- **Restore** works on any photo. AI plans the repair. If the provider has an image model, AI restores the pixels. Otherwise a local repair runs on this PC: fade levels, dust cleanup, denoise, colorize, and sharpening. The archive sample still uses its bundled restored frame.
+- **Upscale** asks AI for detail and noise settings, then renders a real 4K result on this PC and makes it the working frame.
+- **Background** asks AI for a backdrop and uses the provider's image model when one is available. Otherwise an on-device cutout and backdrop composite runs on this PC.
+- **Face swap** asks AI to plan the blend, then swaps faces with the provider's image model. It needs an image model on the same API; without one it shows a clear message and changes nothing.
+- **Image model** — set it in AI settings (optional field) or `Free_llm_image_model`. If empty, Facet finds the first image model listed by the provider.
+- **Vision fallback** — if the chat model rejects image input, Facet retries as text only, so the edit still works.
+- **Local fallbacks** — Restore, Upscale, Background, and Enhance still work when AI is offline. Only Face swap requires an image model.
 
 ## What is new in v2.1
 
@@ -25,10 +39,10 @@ Facet is a free, open-source AI photo editor for Windows 11. It pairs a warm, lo
 ## What is new in v2
 
 - **Dedicated Edit panel** — the first tool in the rail. It has two tabs:
-  - **Manual:** live histogram, six look presets, five tone controls, an Edit stack that lets you remove single adjustments, copy/paste settings between photos, reset, and auto enhance.
+  - **Manual:** live histogram, six look presets, ten tone controls, an Edit stack that lets you remove single adjustments, copy/paste settings between photos, reset, and auto enhance.
   - **AI assist:** describe the change in plain words, pick an example prompt, then apply the result with one click. You can fine-tune the result in Manual.
-- **AI edit assistant** — connected to any OpenAI-compatible chat provider through project secrets. The model returns careful global tone values (exposure, contrast, warmth, vibrance, sharpness), never image content. Your photo is **not** sent to the AI service.
-- **AI settings panel** — change the API base URL, API key, and model in the app. All AI tools share the same saved connection.
+- **AI edit assistant** — connected to any OpenAI-compatible chat provider through project secrets. When the model accepts image input, Facet sends a small preview copy of the photo so the model can judge its light and color. The model returns careful global tone values; it never returns image content.
+- **AI settings panel** — change the API base URL, API key, chat model, and optional image model in the app. All AI tools share the same saved connection.
 - **Security** — the API key is read only by the Electron main process or the Vite dev server. The browser and renderer never receive the key, and the key is never bundled into the app, logged, or committed.
 - **UI polish** — live AI status in the header and status bar, AI result cards, smoother look tiles, edit chips, updated v2 labels, and better small-screen behavior.
 
@@ -51,33 +65,32 @@ Facet reads these environment variables:
 | --- | --- | --- |
 | `Free_llm_api_key` | Yes | API key for the provider. `Free_llm_api_keys` is also accepted. |
 | `Free_llm_api_base_url` | Yes | OpenAI-compatible base URL, including `/v1` (for example `http://127.0.0.1:<port>/v1`). |
-| `Free_llm_model` | No | Model name. If unset, Facet uses the first model returned by `GET <base>/models`. |
+| `Free_llm_model` | No | Chat or vision model name. If unset, Facet uses the first model returned by `GET <base>/models`. |
+| `Free_llm_image_model` | No | Image model for Face swap, Background, and AI Restore. If unset, Facet chooses the first image model listed by the provider. |
 
 Never put real values in source files or commits. Choose one of these safe places:
 
-1. **In-app AI settings panel** — open the gear button in the top bar (or the gear in the Edit panel's AI card), enter the API base URL, API key, and optional model, then save. Every AI tool uses this connection. Values are stored on this PC only: `%APPDATA%\Facet\facet-ai.json` in the desktop app, or `.facet-ai.json` on the local dev server. Saved values take priority over environment variables. The key is never shown again or sent to the renderer.
+1. **In-app AI settings panel** — open the gear button in the top bar (or the gear in the Edit panel's AI card), enter the API base URL, API key, optional chat model, and optional image model, then save. Every AI tool uses this connection. Values are stored on this PC only: `%APPDATA%\Facet\facet-ai.json` in the desktop app, or `.facet-ai.json` on the local dev server. Saved values take priority over environment variables. The key is never shown again or sent to the renderer.
 2. **Project secrets / environment** — set the names above in your project settings or shell. `npm run dev` and the Electron app read them at runtime.
 3. **Desktop env file** — the packaged app also reads optional values from `%APPDATA%\Facet\facet.env`. Copy `.env.example` there and fill in your own values. Environment variables take priority over this file.
 
-The AI bridge calls `GET <base>/models` to check the connection and `POST <base>/chat/completions` to plan an edit. If the gateway is offline or not configured, Facet keeps working as a local editor and shows the AI status clearly in the Edit panel, header, and status bar.
+The AI bridge calls `GET <base>/models` to check the connection, `POST <base>/chat/completions` to plan edits and tool settings (with an optional image part for vision models), and `POST <base>/images/edits` for Face swap, Background, and AI Restore when an image model exists. If the gateway is offline or not configured, Facet keeps working as a local editor and shows the AI status clearly in the Edit panel, header, and status bar.
 
 ## Editor features
 
 - Import JPG, PNG, and WebP photos by file picker or drag and drop.
-- Live on-device tone engine: exposure, contrast, warmth, vibrance (including true black and white at -100), and sharpening.
+- Live on-device tone engine: exposure, contrast, highlights, shadows, warmth, tint, vibrance (including true black and white at -100), fade, vignette, and sharpening.
 - Six ready looks: Natural, Golden hour, Soft portrait, Moody film, Clean mono, Studio crisp.
 - Undo/redo history (up to 24 steps), compare wipe, zoom, filmstrip, histogram, reset, copy/paste settings.
 - Export JPEG, PNG, or WebP at original size, 2×, or 4K, with edits, sharpening, and resizing applied on-device.
 
-## Placeholders and limits
+## Limits and fallbacks
 
-These parts are clearly marked in the UI and do not fully process pixels yet:
-
-- Face swap and background replacement are model placeholders. No face or scene pixels change.
-- Restore works only as a bundled demo for the archive sample; imported photos need a restore model.
-- Upscale marks a 4K export preview; export resizing is real interpolation, not AI detail reconstruction.
-- Phone import uses a static QR placeholder plus local file picking.
-- Real AI editing requires the configured provider gateway to be running.
+- Face swap needs an image model on the configured API. If the provider has none, Facet tells you and leaves the photo unchanged.
+- Background and Restore use AI image edits when an image model is available. Without one they run on-device: the background fallback keeps a soft central subject cutout, and the restore fallback uses levels, dust cleanup, denoise, colorize, and sharpening.
+- Upscale renders a real 4K frame on this PC with interpolation, noise control, and detail sharpening. AI chooses the settings; the model does not repaint pixels.
+- Phone import still uses a static QR placeholder plus local file picking.
+- AI tools need the configured provider gateway to be running. Local fallbacks need no AI connection.
 
 ## Develop
 
@@ -108,7 +121,7 @@ On Linux, NSIS installer creation needs Wine. The GitHub Windows workflow uses a
 ```
 electron/          Electron main, preload, and shared LLM bridge (llm.cjs)
 src/               React renderer (App, Stage, Inspector, EditPanel, Modals)
-src/lib/           Image engine (image.ts) and AI renderer client (ai.ts)
+src/lib/           Image engine (image.ts), local tool renders (tools.ts), and AI client (ai.ts)
 src/data.ts        Tools, looks, presets, sample definitions
 scripts/           Desktop smoke test
 build/             App icons
@@ -118,8 +131,8 @@ vite.config.ts     Vite dev/preview server + /api/ai middleware
 
 ## Privacy and security
 
-- Tone edits and exports stay on your PC.
-- AI requests send only your text prompt and current tone values. Photos are never sent.
+- Tone edits, tool renders, and exports stay on your PC.
+- AI requests send your text prompt, current settings, and a small preview copy of the photo to the provider you configure. The original file is never sent.
 - The key never reaches the renderer: Electron uses IPC through a sandboxed preload; browser preview uses the same-origin `/api/ai` route on the Vite server.
 - The Electron window uses `contextIsolation`, disabled `nodeIntegration`, and `sandbox: true`.
 - `.env` files are ignored by git. Use `.env.example` as a template.

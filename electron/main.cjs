@@ -148,12 +148,46 @@ ipcMain.handle('facet:ai-edit', async (_event, payload) => {
       payload.current && typeof payload.current === 'object' && !Array.isArray(payload.current)
         ? payload.current
         : {};
-    return await llm.generateEdit({ prompt, current }, aiStore.resolveEnv(aiSettingsFile()));
+    const image = typeof payload.image === 'string' ? payload.image : '';
+    return await llm.generateEdit(
+      { prompt, current, image },
+      aiStore.resolveEnv(aiSettingsFile()),
+    );
   } catch {
     return {
       ok: false,
       code: 'provider_error',
       error: 'The AI request could not be finished. Local editing still works.',
+    };
+  }
+});
+
+ipcMain.handle('facet:ai-plan', async (_event, payload) => {
+  try {
+    if (!payload || typeof payload !== 'object') {
+      return { ok: false, code: 'bad_request', error: 'The AI request is not valid.' };
+    }
+    return await llm.planTool(payload, aiStore.resolveEnv(aiSettingsFile()));
+  } catch {
+    return {
+      ok: false,
+      code: 'provider_error',
+      error: 'The AI request could not be finished. Local editing still works.',
+    };
+  }
+});
+
+ipcMain.handle('facet:ai-image', async (_event, payload) => {
+  try {
+    if (!payload || typeof payload !== 'object') {
+      return { ok: false, code: 'bad_request', error: 'The AI request is not valid.' };
+    }
+    return await llm.generateImage(payload, aiStore.resolveEnv(aiSettingsFile()));
+  } catch {
+    return {
+      ok: false,
+      code: 'provider_error',
+      error: 'The AI image request could not be finished.',
     };
   }
 });
