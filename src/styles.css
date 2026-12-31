@@ -555,6 +555,17 @@ img {
   z-index: 1;
 }
 
+.photo-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.photo-overlay.tint {
+  mix-blend-mode: soft-light;
+}
+
 .photo-before-wrap {
   position: absolute;
   inset: 0;

@@ -6,45 +6,99 @@
  * Reads the effective provider settings from the env object it receives (the
  * AI settings store merged over process env). The key never leaves this module,
  * never reaches the renderer, and is never logged.
- * Works with OpenAI-compatible /models and /chat/completions endpoints.
+ * Works with OpenAI-compatible /models, /chat/completions, and /images/edits
+ * endpoints. All AI tools share this one connection.
  */
 
 const KEY_ENV_NAMES = ['Free_llm_api_key', 'Free_llm_api_keys'];
 const BASE_ENV = 'Free_llm_api_base_url';
 const MODEL_ENV = 'Free_llm_model';
-const TONE_KEYS = ['exposure', 'contrast', 'warmth', 'vibrance', 'sharpen'];
+const IMAGE_MODEL_ENV = 'Free_llm_image_model';
+const TONE_KEYS = [
+  'exposure',
+  'contrast',
+  'highlights',
+  'shadows',
+  'warmth',
+  'tint',
+  'vibrance',
+  'fade',
+  'vignette',
+  'sharpen',
+];
 const FALLBACK_MODEL = 'gpt-4o-mini';
 const EDIT_TIMEOUT_MS = 45000;
+const IMAGE_TIMEOUT_MS = 150000;
 const STATUS_TIMEOUT_MS = 4500;
+const MAX_IMAGE_CHARS = 8 * 1024 * 1024;
+const MAX_RESULT_CHARS = 24 * 1024 * 1024;
 
 // AI results are clamped to the same ranges as the editor sliders.
 const LIMITS = {
   exposure: [-100, 100],
   contrast: [-100, 100],
+  highlights: [-100, 100],
+  shadows: [-100, 100],
   warmth: [-100, 100],
+  tint: [-100, 100],
   vibrance: [-100, 100],
+  fade: [0, 100],
+  vignette: [0, 100],
   sharpen: [0, 100],
 };
 
 const CURRENT_LIMITS = LIMITS;
 
-const SYSTEM_PROMPT = `You are the edit planner for Facet, a photo editor. You turn a plain-language photo edit request into careful global tone adjustments. You cannot see the photo. Never claim to add, remove, move, or replace objects, people, or backgrounds.
+const TONE_GUIDE = `Tone controls (integers, complete absolute values, not deltas):
+- exposure: -100 to 100. Positive is brighter.
+- contrast: -100 to 100. Negative is softer.
+- highlights: -100 to 100. Negative recovers bright areas; positive lifts them.
+- shadows: -100 to 100. Positive lifts dark areas; negative deepens them.
+- warmth: -100 to 100. Positive warms the light; negative cools it.
+- tint: -100 to 100. Positive adds magenta; negative adds green.
+- vibrance: -100 to 100. -100 gives black and white. Positive makes color richer.
+- fade: 0 to 100. Lifts blacks for a matte film finish.
+- vignette: 0 to 100. Darkens the corners.
+- sharpen: 0 to 100. Small values for portraits, larger only for crisp detail requests.`;
+
+const EDIT_PROMPT = `You are the edit planner for Facet, a photo editor. You turn a plain-language photo edit request into careful global tone adjustments. When a photo is attached, look at it and choose settings that suit its light, color, and subject. Never claim to add, remove, move, or replace objects, people, or backgrounds. If the user asks for that, explain briefly that the other tools (Background, Face swap, Restore, Upscale) handle it.
 Return ONE JSON object and nothing else. Use exactly this shape:
-{"title":"two to four word look name","reply":"one short sentence about what changed","adjustments":{"exposure":0,"contrast":0,"warmth":0,"vibrance":0,"sharpen":0}}
+{"title":"two to four word look name","reply":"one short sentence about what changed","adjustments":{"exposure":0,"contrast":0,"highlights":0,"shadows":0,"warmth":0,"tint":0,"vibrance":0,"fade":0,"vignette":0,"sharpen":0}}
 Rules:
 - adjustments are complete new absolute values, not deltas.
 - Use integers only.
-- exposure: -100 to 100. Positive is brighter.
-- contrast: -100 to 100. Negative is softer.
-- warmth: -100 to 100. Positive warms the light; negative cools it.
-- vibrance: -100 to 100. -100 gives black and white. Positive makes color richer.
-- sharpen: 0 to 100. Use small values for portraits, larger values only for crisp detail requests.
-- Keep changes natural and restrained. Use small steps (usually within about 40 for exposure, contrast, warmth, and vibrance, and below 50 for sharpen) unless the user asks for a strong look. Keep all unspecified values at the currentAdjustments value.
-- If the request is not about light, color, tone, or detail, return currentAdjustments unchanged and say in reply that only tone edits are supported.
+- ${TONE_GUIDE}
+- Keep changes natural and restrained unless the user asks for a strong look. Keep unspecified values at the currentAdjustments value.
+- If the request is not about light, color, tone, or detail, return currentAdjustments unchanged and say in reply that only tone edits are supported here.
 - No markdown, no comments, no extra keys.`;
+
+const TOOL_PROMPTS = {
+  enhance: `You are the auto-enhance planner for Facet, a photo editor. Look at the attached photo and choose natural tone adjustments that improve it without an artificial look. Keep skin tones believable. Return ONE JSON object and nothing else:
+{"title":"two to four word look name","reply":"one short sentence about what you improved","adjustments":{"exposure":0,"contrast":0,"highlights":0,"shadows":0,"warmth":0,"tint":0,"vibrance":0,"fade":0,"vignette":0,"sharpen":0}}
+Use integers only and complete absolute values, not deltas. ${TONE_GUIDE} No markdown, no comments, no extra keys.`,
+  restore: `You are the restoration planner for Facet, a photo editor. Look at the attached old or damaged photo. Choose restoration settings. Return ONE JSON object and nothing else:
+{"title":"two to four word name","reply":"one short sentence about what you repaired","settings":{"scratches":0,"faceRecovery":0,"sharpening":0,"fade":0,"texture":0,"colorize":false},"adjustments":{"exposure":0,"contrast":0,"highlights":0,"shadows":0,"warmth":0,"tint":0,"vibrance":0,"fade":0,"vignette":0,"sharpen":0}}
+All settings are 0 to 100 integers, except texture which is 30 to 100 (higher keeps more grain). colorize is a boolean: true only for faded black-and-white prints that would suit natural color. adjustments are optional tone values using the same tone ranges: ${TONE_GUIDE} No markdown, no comments, no extra keys.`,
+  upscale: `You are the upscale planner for Facet, a photo editor. Look at the attached photo and choose settings for a 4K upscale. Return ONE JSON object and nothing else:
+{"title":"two to four word name","reply":"one short sentence about the plan","settings":{"detail":0,"denoise":0,"faceEnhance":true}}
+detail and denoise are 0 to 100 integers. Use more denoise for noisy or soft photos and less for clean photos. faceEnhance is a boolean. No markdown, no comments, no extra keys.`,
+  background: `You are the background planner for Facet, a photo editor. Look at the attached photo and choose the best new backdrop from the allowed presets. Allowed presets: sand (warm plaster studio), olive (quiet painterly green), clay (soft terracotta sweep), dusk (cool blue twilight). Return ONE JSON object and nothing else:
+{"title":"two to four word name","reply":"one short sentence about the choice","settings":{"preset":"sand","feather":0,"shadow":true},"imagePrompt":"a short image-edit instruction for replacing the background"}
+feather is 0 to 100. shadow is a boolean. imagePrompt must tell an image model to replace the background of the photo with the chosen backdrop while keeping the subject, pose, lighting on the subject, and natural edges. No markdown, no comments, no extra keys.`,
+  face: `You are the face swap planner for Facet, a photo editor. Two photos are attached: first the target photo, second the source identity. Choose natural blending settings. Return ONE JSON object and nothing else:
+{"title":"two to four word name","reply":"one short sentence about the plan","settings":{"identity":0,"blend":0,"skinTone":0,"texture":0,"matchLight":true},"imagePrompt":"a short image-edit instruction for the swap"}
+identity is 40 to 100. blend, skinTone are 0 to 100. texture is 30 to 100. matchLight is a boolean. imagePrompt must tell an image model to swap the face of the person in the first image with the face of the person in the second image, keeping pose, expression, hair, clothing, lighting, and background of the first image. No markdown, no comments, no extra keys.`,
+};
 
 function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
+}
+
+function cleanNumber(value, min, max, fallback, integer = true) {
+  const number = Number(value);
+  if (value === undefined || value === null || !Number.isFinite(number)) return fallback;
+  const rounded = integer ? Math.round(number) : number;
+  return clamp(rounded, min, max);
 }
 
 function readKey(env) {
@@ -69,10 +123,19 @@ function readConfig(env) {
   }
   const key = readKey(env);
   const model = String(env[MODEL_ENV] || '').trim();
+  const imageModel = String(env[IMAGE_MODEL_ENV] || '').trim();
   const missing = [];
   if (!key) missing.push('Free_llm_api_key');
   if (!baseUrl) missing.push(BASE_ENV);
-  return { key, baseUrl, model, missing };
+  return { key, baseUrl, model, imageModel, missing };
+}
+
+function cleanImage(raw) {
+  if (typeof raw !== 'string') return '';
+  const value = raw.trim();
+  if (!value || value.length > MAX_IMAGE_CHARS) return '';
+  if (!/^data:image\/(png|jpe?g|webp);base64,[A-Za-z0-9+/=]+$/i.test(value)) return '';
+  return value;
 }
 
 function extractModels(data) {
@@ -83,6 +146,12 @@ function extractModels(data) {
     if (typeof id === 'string' && id.trim() && !ids.includes(id.trim())) ids.push(id.trim());
   }
   return ids.slice(0, 50);
+}
+
+function isImageModel(id) {
+  return /(image|dall-?e|flux|stable|diffusion|imagen|gpt-image|seedream|kolors|wanx|midjourney|ideogram|recraft|photon)/i.test(
+    String(id || ''),
+  );
 }
 
 async function requestJson(url, options, timeoutMs) {
@@ -193,44 +262,67 @@ function textFromContent(content) {
   return '';
 }
 
-function parseEditPayload(rawText, rawCurrent) {
-  const current = {};
-  for (const key of TONE_KEYS) {
-    const value = Number(rawCurrent && rawCurrent[key]);
-    const limits = CURRENT_LIMITS[key];
-    current[key] = Number.isFinite(value) ? clamp(Math.round(value), limits[0], limits[1]) : 0;
-  }
-
+function parseJsonObject(rawText) {
   let text = String(rawText || '').trim();
-  if (!text) throw new Error('empty');
+  if (!text) return null;
   text = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
   const start = text.indexOf('{');
   const end = text.lastIndexOf('}');
-  if (start === -1 || end <= start) throw new Error('empty');
-  let parsed;
+  if (start === -1 || end <= start) return null;
   try {
-    parsed = JSON.parse(text.slice(start, end + 1));
+    const parsed = JSON.parse(text.slice(start, end + 1));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    return parsed;
   } catch {
-    throw new Error('empty');
+    return null;
   }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('empty');
+}
 
+function sanitizeTones(raw) {
+  const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const tones = {};
+  for (const key of TONE_KEYS) {
+    const value = Number(source[key]);
+    const limits = LIMITS[key];
+    tones[key] = Number.isFinite(value) ? clamp(Math.round(value), limits[0], limits[1]) : 0;
+  }
+  return tones;
+}
+
+/**
+ * Reads adjustments from a parsed JSON object. Returns null when the object
+ * has no usable tone field. Unspecified fields fall back to current values.
+ */
+function parseAdjustments(source, current, requireAny) {
+  if (!source || typeof source !== 'object' || Array.isArray(source)) {
+    return requireAny ? null : { ...current };
+  }
+  let provided = 0;
+  const adjustments = {};
+  for (const key of TONE_KEYS) {
+    const limits = LIMITS[key];
+    const value = Number(source[key]);
+    if (source[key] !== undefined && source[key] !== null && Number.isFinite(value)) {
+      adjustments[key] = clamp(Math.round(value), limits[0], limits[1]);
+      provided += 1;
+    } else {
+      adjustments[key] = clamp(current[key], limits[0], limits[1]);
+    }
+  }
+  if (requireAny && provided === 0) return null;
+  return adjustments;
+}
+
+function parseEditPayload(rawText, rawCurrent) {
+  const current = sanitizeTones(rawCurrent);
+  const parsed = parseJsonObject(rawText);
+  if (!parsed) throw new Error('empty');
   const source =
     parsed.adjustments && typeof parsed.adjustments === 'object' && !Array.isArray(parsed.adjustments)
       ? parsed.adjustments
       : parsed;
-  let provided = 0;
-  const adjustments = {};
-  for (const key of TONE_KEYS) {
-    const value = Number(source[key]);
-    if (source[key] !== undefined && source[key] !== null && Number.isFinite(value)) {
-      adjustments[key] = clamp(Math.round(value), LIMITS[key][0], LIMITS[key][1]);
-      provided += 1;
-    } else {
-      adjustments[key] = clamp(current[key], LIMITS[key][0], LIMITS[key][1]);
-    }
-  }
-  if (provided === 0) throw new Error('empty');
+  const adjustments = parseAdjustments(source, current, true);
+  if (!adjustments) throw new Error('empty');
 
   let title = typeof parsed.title === 'string' ? parsed.title.trim().slice(0, 48) : '';
   if (!title) title = 'AI edit';
@@ -277,6 +369,87 @@ async function resolveModel(config, env) {
   return { model: status.model };
 }
 
+function errorFromResult(result) {
+  if (result.networkError) {
+    return fail(
+      'unreachable',
+      result.networkError === 'timeout'
+        ? 'The AI provider did not answer in time. Try again.'
+        : 'The AI gateway is not reachable. Local editing still works.',
+    );
+  }
+  if (result.status === 401 || result.status === 403) {
+    return fail('provider_error', 'The AI provider rejected the API key.');
+  }
+  if (result.status === 404) {
+    return fail('provider_error', 'The selected AI model or endpoint was not found.');
+  }
+  if (result.status === 429) {
+    return fail('provider_error', 'The AI provider is busy. Try again in a moment.');
+  }
+  return fail('provider_error', `The AI provider returned HTTP ${result.status}.`);
+}
+
+/**
+ * Sends a chat request. When an image is given it is sent as an image_url part
+ * for vision models. Providers that reject image input get a text-only retry.
+ */
+async function requestChat(config, env, options) {
+  const { system, userText, image = '', timeoutMs = EDIT_TIMEOUT_MS, temperature = 0.2 } = options;
+  const resolved = await resolveModel(config, env);
+  if (resolved.error) {
+    return fail(
+      resolved.error,
+      resolved.detail || 'The AI gateway is not reachable. Local editing still works.',
+    );
+  }
+  const model = resolved.model;
+
+  const call = async (withImage) => {
+    const content =
+      withImage && image
+        ? [
+            { type: 'text', text: userText },
+            { type: 'image_url', image_url: { url: image } },
+          ]
+        : userText;
+    const body = {
+      model,
+      messages: [
+        { role: 'system', content: system },
+        { role: 'user', content },
+      ],
+      temperature,
+    };
+    return requestJson(
+      `${config.baseUrl}/chat/completions`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${config.key}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      },
+      timeoutMs,
+    );
+  };
+
+  let result = await call(Boolean(image));
+  // Some providers or models do not accept image parts. Retry as text only.
+  if (image && !result.ok && !result.networkError && [400, 404, 415, 422].includes(result.status)) {
+    result = await call(false);
+  }
+  if (!result.ok) return errorFromResult(result);
+
+  const choice = result.data && Array.isArray(result.data.choices) ? result.data.choices[0] : null;
+  const rawText =
+    textFromContent(choice && choice.message && choice.message.content) ||
+    (choice && typeof choice.text === 'string' ? choice.text : '') ||
+    (result.data && typeof result.data.output_text === 'string' ? result.data.output_text : '');
+  return { ok: true, model, text: rawText };
+}
+
 async function generateEdit(payload, env = process.env) {
   const prompt = String(payload && payload.prompt ? payload.prompt : '').trim();
   if (prompt.length < 2) return fail('bad_request', 'Describe the edit in a few words.');
@@ -291,6 +464,197 @@ async function generateEdit(payload, env = process.env) {
     );
   }
 
+  const current = sanitizeTones(payload && payload.current);
+  const image = cleanImage(payload && payload.image);
+  const userText = JSON.stringify({
+    request: prompt,
+    currentAdjustments: current,
+    photoAttached: Boolean(image),
+    note: 'Return the complete new adjustment values as one JSON object.',
+  });
+
+  const chat = await requestChat(config, env, {
+    system: EDIT_PROMPT,
+    userText,
+    image,
+    timeoutMs: EDIT_TIMEOUT_MS,
+  });
+  if (!chat.ok) return chat;
+
+  try {
+    const edit = parseEditPayload(chat.text, current);
+    return { ok: true, model: chat.model, ...edit };
+  } catch {
+    return fail('bad_response', 'The AI reply was not a usable edit. Try rephrasing the request.');
+  }
+}
+
+function parseToolSettings(tool, parsed, rawSettings) {
+  const input = rawSettings && typeof rawSettings === 'object' && !Array.isArray(rawSettings) ? rawSettings : {};
+  const source =
+    parsed.settings && typeof parsed.settings === 'object' && !Array.isArray(parsed.settings)
+      ? parsed.settings
+      : parsed;
+
+  if (tool === 'restore') {
+    return {
+      scratches: cleanNumber(source.scratches, 0, 100, cleanNumber(input.scratches, 0, 100, 78)),
+      faceRecovery: cleanNumber(source.faceRecovery, 0, 100, cleanNumber(input.faceRecovery, 0, 100, 70)),
+      sharpening: cleanNumber(source.sharpening, 0, 100, cleanNumber(input.sharpening, 0, 100, 55)),
+      fade: cleanNumber(source.fade, 0, 100, cleanNumber(input.fade, 0, 100, 64)),
+      texture: cleanNumber(source.texture, 30, 100, cleanNumber(input.texture, 30, 100, 86)),
+      colorize:
+        typeof source.colorize === 'boolean'
+          ? source.colorize
+          : typeof input.colorize === 'boolean'
+            ? input.colorize
+            : false,
+    };
+  }
+  if (tool === 'upscale') {
+    return {
+      detail: cleanNumber(source.detail, 0, 100, cleanNumber(input.detail, 0, 100, 68)),
+      denoise: cleanNumber(source.denoise, 0, 100, cleanNumber(input.denoise, 0, 100, 35)),
+      faceEnhance:
+        typeof source.faceEnhance === 'boolean'
+          ? source.faceEnhance
+          : typeof input.faceEnhance === 'boolean'
+            ? input.faceEnhance
+            : true,
+    };
+  }
+  if (tool === 'background') {
+    const presets = ['original', 'sand', 'olive', 'clay', 'dusk'];
+    const candidate = typeof source.preset === 'string' ? source.preset.trim().toLowerCase() : '';
+    const fallback = typeof input.preset === 'string' ? input.preset.trim().toLowerCase() : '';
+    // A backdrop the user picked in the panel wins over the AI choice.
+    const userPicked = presets.includes(fallback) && fallback !== 'original' ? fallback : '';
+    const preset = userPicked || (presets.includes(candidate) && candidate !== 'original' ? candidate : 'sand');
+    return {
+      preset,
+      feather: cleanNumber(source.feather, 0, 100, cleanNumber(input.feather, 0, 100, 55)),
+      shadow:
+        typeof source.shadow === 'boolean'
+          ? source.shadow
+          : typeof input.shadow === 'boolean'
+            ? input.shadow
+            : true,
+    };
+  }
+  if (tool === 'face') {
+    return {
+      identity: cleanNumber(source.identity, 40, 100, cleanNumber(input.identity, 40, 100, 82)),
+      blend: cleanNumber(source.blend, 0, 100, cleanNumber(input.blend, 0, 100, 64)),
+      skinTone: cleanNumber(source.skinTone, 0, 100, cleanNumber(input.skinTone, 0, 100, 84)),
+      texture: cleanNumber(source.texture, 30, 100, cleanNumber(input.texture, 30, 100, 90)),
+      matchLight:
+        typeof source.matchLight === 'boolean'
+          ? source.matchLight
+          : typeof input.matchLight === 'boolean'
+            ? input.matchLight
+            : true,
+    };
+  }
+  return null;
+}
+
+async function planTool(payload, env = process.env) {
+  const tool = String((payload && payload.tool) || '').trim().toLowerCase();
+  const system = TOOL_PROMPTS[tool];
+  if (!system) return fail('bad_request', 'Unknown AI tool.');
+  if (tool === 'face' && !Array.isArray(payload.images)) {
+    return fail('bad_request', 'The target and face photos are required.');
+  }
+
+  const config = readConfig(env);
+  if (config.missing.length > 0) {
+    return fail(
+      'not_configured',
+      'AI is not set up. Add the key and base URL in AI settings, then try again.',
+      { missing: config.missing },
+    );
+  }
+
+  const current = sanitizeTones(payload.current);
+  const image = cleanImage(payload.image);
+  const extraImages = Array.isArray(payload.images)
+    ? payload.images.map(cleanImage).filter(Boolean).slice(0, 2)
+    : [];
+  const primaryImage = image || extraImages[0] || '';
+
+  const userText = JSON.stringify({
+    request: String(payload.prompt || '').slice(0, 600),
+    currentSettings: payload.settings && typeof payload.settings === 'object' ? payload.settings : {},
+    currentAdjustments: current,
+    photoAttached: Boolean(primaryImage),
+    photoCount: Math.max(primaryImage ? 1 : 0, extraImages.length),
+    note: 'Return one JSON object that matches the requested shape.',
+  });
+
+  // For face plans the first image is the target and the second is the identity.
+  let chat;
+  if (tool === 'face' && extraImages.length > 1) {
+    chat = await requestChatMulti(config, env, {
+      system,
+      userText,
+      images: extraImages,
+      timeoutMs: EDIT_TIMEOUT_MS,
+    });
+  } else {
+    chat = await requestChat(config, env, {
+      system,
+      userText,
+      image: primaryImage,
+      timeoutMs: EDIT_TIMEOUT_MS,
+    });
+  }
+  if (!chat.ok) return chat;
+
+  const parsed = parseJsonObject(chat.text);
+  if (!parsed) return fail('bad_response', 'The AI reply was not a usable plan. Try again.');
+
+  let title = typeof parsed.title === 'string' ? parsed.title.trim().slice(0, 48) : '';
+  if (!title) title = 'AI plan';
+  let reply = typeof parsed.reply === 'string' ? parsed.reply.trim().slice(0, 300) : '';
+  if (!reply) reply = 'The AI planned this step.';
+
+  const settings = parseToolSettings(tool, parsed, payload.settings);
+  const adjustmentSource =
+    parsed.adjustments && typeof parsed.adjustments === 'object' && !Array.isArray(parsed.adjustments)
+      ? parsed.adjustments
+      : tool === 'enhance' && !parsed.settings
+        ? parsed
+        : null;
+  let adjustments = adjustmentSource ? parseAdjustments(adjustmentSource, current, false) : null;
+  if (tool === 'enhance') {
+    const required = parseAdjustments(adjustmentSource, current, true);
+    if (!required) return fail('bad_response', 'The AI reply was not a usable edit. Try again.');
+    adjustments = required;
+  } else if (adjustments) {
+    // Only keep tone changes when the model actually supplied tone values.
+    const hasAny = TONE_KEYS.some(
+      (key) => adjustmentSource && adjustmentSource[key] !== undefined && adjustmentSource[key] !== null,
+    );
+    if (!hasAny) adjustments = null;
+  }
+
+  const imagePrompt =
+    typeof parsed.imagePrompt === 'string' ? parsed.imagePrompt.trim().slice(0, 1200) : '';
+  return {
+    ok: true,
+    model: chat.model,
+    tool,
+    title,
+    reply,
+    settings,
+    adjustments,
+    imagePrompt,
+  };
+}
+
+/** Chat helper with multiple image parts (used for the face swap planner). */
+async function requestChatMulti(config, env, options) {
+  const { system, userText, images, timeoutMs = EDIT_TIMEOUT_MS, temperature = 0.2 } = options;
   const resolved = await resolveModel(config, env);
   if (resolved.error) {
     return fail(
@@ -299,84 +663,249 @@ async function generateEdit(payload, env = process.env) {
     );
   }
   const model = resolved.model;
-
-  const current = {};
-  for (const key of TONE_KEYS) {
-    const value = Number(payload && payload.current && payload.current[key]);
-    current[key] = Number.isFinite(value) ? Math.round(value) : 0;
-  }
-
-  const body = {
-    model,
-    messages: [
-      { role: 'system', content: SYSTEM_PROMPT },
+  const call = async (withImages) => {
+    const content =
+      withImages && images.length > 0
+        ? [
+            { type: 'text', text: userText },
+            ...images.map((url) => ({ type: 'image_url', image_url: { url } })),
+          ]
+        : userText;
+    const body = {
+      model,
+      messages: [
+        { role: 'system', content: system },
+        { role: 'user', content },
+      ],
+      temperature,
+    };
+    return requestJson(
+      `${config.baseUrl}/chat/completions`,
       {
-        role: 'user',
-        content: JSON.stringify({
-          request: prompt,
-          currentAdjustments: current,
-          note: 'Return the complete new adjustment values as one JSON object.',
-        }),
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${config.key}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
       },
-    ],
-    temperature: 0.2,
-  };
-
-  const result = await requestJson(
-    `${config.baseUrl}/chat/completions`,
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${config.key}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(body),
-    },
-    EDIT_TIMEOUT_MS,
-  );
-
-  if (result.networkError) {
-    return fail(
-      'unreachable',
-      result.networkError === 'timeout'
-        ? 'The AI provider did not answer in time. Try again.'
-        : 'The AI gateway is not reachable. Local editing still works.',
+      timeoutMs,
     );
+  };
+  let result = await call(true);
+  if (!result.ok && !result.networkError && [400, 404, 415, 422].includes(result.status)) {
+    result = await call(false);
   }
-  if (result.status === 401 || result.status === 403) {
-    return fail('provider_error', 'The AI provider rejected the API key.');
-  }
-  if (result.status === 404) {
-    return fail('provider_error', 'The selected AI model or chat endpoint was not found.');
-  }
-  if (result.status === 429) {
-    return fail('provider_error', 'The AI provider is busy. Try again in a moment.');
-  }
-  if (!result.ok) {
-    return fail('provider_error', `The AI provider returned HTTP ${result.status}.`);
-  }
-
+  if (!result.ok) return errorFromResult(result);
   const choice = result.data && Array.isArray(result.data.choices) ? result.data.choices[0] : null;
   const rawText =
     textFromContent(choice && choice.message && choice.message.content) ||
     (choice && typeof choice.text === 'string' ? choice.text : '') ||
     (result.data && typeof result.data.output_text === 'string' ? result.data.output_text : '');
+  return { ok: true, model, text: rawText };
+}
 
-  try {
-    const edit = parseEditPayload(rawText, current);
-    return { ok: true, model, ...edit };
-  } catch {
-    return fail('bad_response', 'The AI reply was not a usable edit. Try rephrasing the request.');
+async function resolveImageModel(config, env) {
+  if (config.imageModel) return { model: config.imageModel };
+  if (config.model && isImageModel(config.model)) return { model: config.model };
+
+  const cacheKey = `image\n${config.baseUrl}\n${config.key}`;
+  const cached = modelCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < MODEL_CACHE_TTL_MS) {
+    if (cached.model) return { model: cached.model };
+    return {
+      error: 'no_image_model',
+      detail:
+        'The AI provider has no image model. Set an image model in AI settings, or use the local tool instead.',
+    };
   }
+
+  const result = await requestJson(
+    `${config.baseUrl}/models`,
+    { method: 'GET', headers: { Authorization: `Bearer ${config.key}` } },
+    STATUS_TIMEOUT_MS,
+  );
+  if (result.networkError) {
+    return {
+      error: 'unreachable',
+      detail:
+        result.networkError === 'timeout'
+          ? 'The AI gateway did not answer in time.'
+          : 'The AI gateway is not reachable.',
+    };
+  }
+  if (result.status === 401 || result.status === 403) {
+    return { error: 'provider_error', detail: 'The AI provider rejected the API key.' };
+  }
+  if (!result.ok) {
+    return {
+      error: 'provider_error',
+      detail: 'The provider did not list models, so no image model could be found.',
+    };
+  }
+  const models = extractModels(result.data);
+  const found = models.find(isImageModel) || '';
+  modelCache.set(cacheKey, { at: Date.now(), model: found });
+  while (modelCache.size > MODEL_CACHE_MAX) {
+    const oldest = modelCache.keys().next().value;
+    if (oldest === undefined) break;
+    modelCache.delete(oldest);
+  }
+  if (!found) {
+    return {
+      error: 'no_image_model',
+      detail:
+        'The AI provider has no image model. Set an image model in AI settings, or use the local tool instead.',
+    };
+  }
+  return { model: found };
+}
+
+function dataUrlToBlob(dataUrl) {
+  const match = /^data:(image\/(?:png|jpe?g|webp));base64,([A-Za-z0-9+/=]+)$/i.exec(dataUrl);
+  if (!match) return null;
+  const mime = match[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : match[1].toLowerCase();
+  const buffer = Buffer.from(match[2], 'base64');
+  const ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg';
+  return { buffer, mime, ext };
+}
+
+function pickSize(width, height) {
+  const ratio = Number(width) > 0 && Number(height) > 0 ? Number(width) / Number(height) : 1;
+  if (ratio > 1.15) return '1536x1024';
+  if (ratio < 0.87) return '1024x1536';
+  return '1024x1024';
+}
+
+async function urlToDataUrl(url, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, { signal: controller.signal });
+    if (!response.ok) return '';
+    const type = (response.headers.get('content-type') || 'image/png').split(';')[0].trim();
+    const buffer = Buffer.from(await response.arrayBuffer());
+    if (buffer.length === 0 || buffer.length > 18 * 1024 * 1024) return '';
+    const mime = /^image\/(png|jpe?g|webp)$/i.test(type) ? type.toLowerCase() : 'image/png';
+    return `data:${mime === 'image/jpg' ? 'image/jpeg' : mime};base64,${buffer.toString('base64')}`;
+  } catch {
+    return '';
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Calls the provider's OpenAI-compatible image edit endpoint with one or more
+ * source photos and a text instruction. Returns a data URL for the result.
+ */
+async function generateImage(payload, env = process.env) {
+  let prompt = String((payload && payload.prompt) || '').trim();
+  if (prompt.length < 2) return fail('bad_request', 'Describe the image change.');
+  if (prompt.length > 1200) prompt = prompt.slice(0, 1200);
+
+  const config = readConfig(env);
+  if (config.missing.length > 0) {
+    return fail(
+      'not_configured',
+      'AI is not set up. Add the key and base URL in AI settings, then try again.',
+      { missing: config.missing },
+    );
+  }
+
+  const sources = Array.isArray(payload && payload.images) ? payload.images : [];
+  const images = sources.map(cleanImage).filter(Boolean).slice(0, 3);
+  if (images.length === 0) return fail('bad_request', 'A source photo is required.');
+  const blobs = images.map(dataUrlToBlob).filter(Boolean);
+  if (blobs.length === 0) return fail('bad_request', 'The source photo is not a valid image.');
+
+  const resolved = await resolveImageModel(config, env);
+  if (resolved.error) {
+    return fail(resolved.error, resolved.detail, { imageModelRequired: resolved.error === 'no_image_model' });
+  }
+  const model = resolved.model;
+  const preferred = pickSize(payload && payload.width, payload && payload.height);
+  const sizes = preferred === '1024x1024' ? ['1024x1024'] : [preferred, '1024x1024'];
+
+  let result = null;
+  for (const size of sizes) {
+    const form = new FormData();
+    form.append('model', model);
+    form.append('prompt', prompt);
+    form.append('size', size);
+    form.append('n', '1');
+    blobs.forEach((blob, index) => {
+      const field = blobs.length === 1 ? 'image' : 'image[]';
+      form.append(
+        field,
+        new Blob([blob.buffer], { type: blob.mime }),
+        `photo-${index + 1}.${blob.ext}`,
+      );
+    });
+    result = await requestJson(
+      `${config.baseUrl}/images/edits`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${config.key}` },
+        body: form,
+      },
+      IMAGE_TIMEOUT_MS,
+    );
+    if (result.ok || result.networkError) break;
+    // Some models reject the larger sizes. Retry once with the square size.
+    if (!(result.status === 400 || result.status === 422) || size === '1024x1024') break;
+  }
+
+  if (!result.ok) {
+    if (result.networkError) {
+      return fail(
+        'unreachable',
+        result.networkError === 'timeout'
+          ? 'The AI image model did not answer in time. Try again.'
+          : 'The AI gateway is not reachable.',
+      );
+    }
+    if (result.status === 404 || result.status === 405) {
+      return fail(
+        'no_image_model',
+        'The AI provider does not support image edits at this base URL.',
+        { imageModelRequired: true },
+      );
+    }
+    return errorFromResult(result);
+  }
+
+  const first =
+    result.data && Array.isArray(result.data.data) && result.data.data.length > 0
+      ? result.data.data[0]
+      : null;
+  let imageData = '';
+  if (first && typeof first.b64_json === 'string' && first.b64_json.length > 0) {
+    if (first.b64_json.length > MAX_RESULT_CHARS) {
+      return fail('bad_response', 'The AI image result was too large.');
+    }
+    imageData = `data:image/png;base64,${first.b64_json}`;
+  } else if (first && typeof first.url === 'string' && first.url) {
+    imageData = await urlToDataUrl(first.url, EDIT_TIMEOUT_MS);
+  }
+  if (!imageData) {
+    return fail('bad_response', 'The AI image reply did not contain an image. Try again.');
+  }
+  return { ok: true, model, image: imageData };
 }
 
 module.exports = {
   KEY_ENV_NAMES,
   BASE_ENV,
   MODEL_ENV,
+  IMAGE_MODEL_ENV,
   TONE_KEYS,
+  LIMITS,
   getStatus,
   generateEdit,
+  generateImage,
+  planTool,
   parseEditPayload,
   readConfig,
+  isImageModel,
 };

@@ -35,7 +35,7 @@ try {
 
   if (railItems !== 6) throw new Error(`Expected 6 tool tabs, found ${railItems}.`);
   if (looks !== 6) throw new Error(`Expected 6 look presets, found ${looks}.`);
-  if (sliders !== 5) throw new Error(`Expected 5 tone sliders, found ${sliders}.`);
+  if (sliders !== 10) throw new Error(`Expected 10 tone sliders, found ${sliders}.`);
 
   // Apply a look and check the edit stack updates.
   await page.locator('.look-tile', { hasText: 'Moody film' }).click();

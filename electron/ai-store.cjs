@@ -17,6 +17,7 @@ const path = require('node:path');
 const KEY_ENV_NAMES = ['Free_llm_api_key', 'Free_llm_api_keys'];
 const BASE_ENV = 'Free_llm_api_base_url';
 const MODEL_ENV = 'Free_llm_model';
+const IMAGE_MODEL_ENV = 'Free_llm_image_model';
 const MAX_BASE = 500;
 const MAX_KEY = 500;
 const MAX_MODEL = 120;
@@ -37,15 +38,16 @@ function readStored(file) {
   try {
     const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-      return { baseUrl: '', apiKey: '', model: '' };
+      return { baseUrl: '', apiKey: '', model: '', imageModel: '' };
     }
     return {
       baseUrl: cleanBaseUrl(raw.baseUrl),
       apiKey: typeof raw.apiKey === 'string' ? raw.apiKey.trim() : '',
       model: typeof raw.model === 'string' ? raw.model.trim() : '',
+      imageModel: typeof raw.imageModel === 'string' ? raw.imageModel.trim() : '',
     };
   } catch {
-    return { baseUrl: '', apiKey: '', model: '' };
+    return { baseUrl: '', apiKey: '', model: '', imageModel: '' };
   }
 }
 
@@ -75,14 +77,17 @@ function effective(file, env) {
   const envKey = readEnvValue(safeEnv, KEY_ENV_NAMES).split(/[\s,]+/)[0] || '';
   const envBase = cleanBaseUrl(safeEnv[BASE_ENV]);
   const envModel = String((safeEnv && safeEnv[MODEL_ENV]) || '').trim();
+  const envImageModel = String((safeEnv && safeEnv[IMAGE_MODEL_ENV]) || '').trim();
   return {
     stored,
     envKey,
     envBase,
     envModel,
+    envImageModel,
     apiKey: stored.apiKey || envKey,
     baseUrl: stored.baseUrl || envBase,
     model: stored.model || envModel,
+    imageModel: stored.imageModel || envImageModel,
   };
 }
 
@@ -93,10 +98,13 @@ function maskKey(key) {
 
 function publicSettings(file, env) {
   const info = effective(file, env);
-  const saved = Boolean(info.stored.baseUrl || info.stored.apiKey || info.stored.model);
+  const saved = Boolean(
+    info.stored.baseUrl || info.stored.apiKey || info.stored.model || info.stored.imageModel,
+  );
   return {
     baseUrl: info.baseUrl,
     model: info.model,
+    imageModel: info.imageModel,
     hasKey: Boolean(info.apiKey),
     keyHint: info.stored.apiKey ? maskKey(info.stored.apiKey) : info.envKey ? '••••' : null,
     keySource: info.stored.apiKey ? 'saved' : info.envKey ? 'env' : 'none',
@@ -111,6 +119,7 @@ function resolveEnv(file, env) {
   if (info.baseUrl) merged[BASE_ENV] = info.baseUrl;
   if (info.apiKey) merged[KEY_ENV_NAMES[0]] = info.apiKey;
   if (info.model) merged[MODEL_ENV] = info.model;
+  if (info.imageModel) merged[IMAGE_MODEL_ENV] = info.imageModel;
   return merged;
 }
 
@@ -143,9 +152,13 @@ function saveSettings(file, input, env) {
   if (model.length > MAX_MODEL) {
     return { ok: false, code: 'bad_model', error: 'The model name is too long.' };
   }
+  const imageModel = typeof body.imageModel === 'string' ? body.imageModel.trim() : stored.imageModel;
+  if (imageModel.length > MAX_MODEL) {
+    return { ok: false, code: 'bad_model', error: 'The image model name is too long.' };
+  }
 
   try {
-    writeStored(file, { baseUrl, apiKey, model });
+    writeStored(file, { baseUrl, apiKey, model, imageModel });
   } catch {
     return { ok: false, code: 'write_failed', error: 'The settings file could not be saved on this PC.' };
   }

@@ -20,6 +20,7 @@ import {
 import type { AiEditResult, AiStatus } from '../lib/ai';
 import type { Edits, FaceSource, HistogramData, Photo, ToolId } from '../types';
 import { resultSource, targetDimensions } from '../lib/image';
+import { toneOf } from '../lib/tools';
 import { EditPanel } from './EditPanel';
 import { Callout, RangeControl, Section, StatusPill, Toggle } from './ui';
 
@@ -130,16 +131,18 @@ export function Inspector({
             : 'AI offline';
   const faceInputRef = useRef<HTMLInputElement>(null);
   const edits = photo.edits;
+  const tones = toneOf(edits);
   const changed = Boolean(
-    edits.exposure ||
-      edits.contrast ||
-      edits.warmth ||
-      edits.vibrance ||
-      edits.sharpen ||
+    Object.values(tones).some((value) => value !== 0) ||
       edits.restored ||
       edits.enhanced ||
-      edits.upscaled,
+      edits.upscaled ||
+      edits.faceSwapPreview ||
+      edits.bgPreset !== 'original',
   );
+  const aiConnected = aiStatus.state === 'connected';
+  const aiChecking = aiStatus.state === 'checking';
+  const toolTone: 'local' | 'placeholder' | 'ai' = aiConnected ? 'ai' : aiChecking ? 'local' : 'placeholder';
   const fourK = targetDimensions(photo.width, photo.height, '4k');
   const isArchiveDemo = Boolean(photo.restoredSrc);
 
@@ -180,9 +183,11 @@ export function Inspector({
       <div className="inspector-inner" key={tool}>
         {tool === 'enhance' ? (
           <>
-            <InspectorHead tool="enhance" statusTone="local" statusLabel="Local preview" />
+            <InspectorHead tool="enhance" statusTone={aiConnected ? 'ai' : 'local'} statusLabel={aiConnected ? 'AI enhance' : 'Local preview'} />
             <Callout tone="info">
-              Light and color run on this PC. Cloud polish and the texture guard are placeholders.
+              {aiConnected
+                ? 'AI looks at the photo and sets all ten tone controls. Tone edits run on this PC.'
+                : 'Light and color run on this PC. Connect AI in settings for a photo-aware enhance.'}
             </Callout>
 
             <Section title="Finish" aside="Live preview">
@@ -201,6 +206,16 @@ export function Inspector({
                 max: 100,
                 signed: true,
               })}
+              {slider('Highlights', edits.highlights, (value) => onEdit({ highlights: value }), {
+                min: -100,
+                max: 100,
+                signed: true,
+              })}
+              {slider('Shadows', edits.shadows, (value) => onEdit({ shadows: value }), {
+                min: -100,
+                max: 100,
+                signed: true,
+              })}
               {slider('Color', edits.vibrance, (value) => onEdit({ vibrance: value }), {
                 min: -100,
                 max: 100,
@@ -215,7 +230,7 @@ export function Inspector({
               })}
               <Toggle
                 label="Texture guard"
-                description="Keeps pores and fine lines. Model parameter placeholder."
+                description="Keeps pores and fine lines. AI uses it as a guide."
                 checked={settings.enhance.protectSkin}
                 onChange={(checked) =>
                   onSettingsChange('enhance', { ...settings.enhance, protectSkin: checked })
@@ -228,7 +243,8 @@ export function Inspector({
               {edits.enhanced ? 'Reapply auto enhance' : 'Enhance photo'}
             </button>
             <p className="action-hint">
-              Auto enhance balances brightness, depth, warmth, color, and crispness in one pass.
+              Auto enhance balances light, color, fade, vignette, and crispness in one pass
+              {aiConnected ? ' with AI looking at the photo.' : ' on this PC.'}
             </p>
             {changed ? (
               <div className="action-foot">
@@ -242,8 +258,12 @@ export function Inspector({
 
         {tool === 'face' ? (
           <>
-            <InspectorHead tool="face" statusTone="placeholder" statusLabel="Model placeholder" />
-            <Callout tone="warn">Model placeholder. No face pixels change yet.</Callout>
+            <InspectorHead tool="face" statusTone={toolTone} statusLabel={aiConnected ? 'AI face swap' : 'Needs AI provider'} />
+            <Callout tone={aiConnected ? 'info' : 'warn'}>
+              {aiConnected
+                ? 'AI plans the blend and sends both photos to your provider image model for the swap.'
+                : 'Connect your AI provider in settings to run face swap. It needs an image model on the same API.'}
+            </Callout>
 
             <div className="pair-grid">
               <div className="face-card">
@@ -358,29 +378,30 @@ export function Inspector({
               Run face swap
             </button>
             <p className="action-hint">
-              The empty model slot expects identity embedding, tone matching, and texture-aware
-              blending. It should keep pose, expression, hairline, and skin grain.
+              The swap keeps pose, expression, hairline, hair, clothing, and background. Blending
+              settings guide the AI plan.
             </p>
           </>
         ) : null}
 
         {tool === 'restore' ? (
           <>
-            <InspectorHead tool="restore" statusTone="local" statusLabel="Demo restore ready" />
+            <InspectorHead tool="restore" statusTone={toolTone} statusLabel={aiConnected ? 'AI + local restore' : 'Local restore'} />
             {isArchiveDemo ? (
               <Callout tone={edits.restored ? 'ok' : 'info'}>
                 {edits.restored
-                  ? 'The demo restored frame is live. Imported photos still need the restore model.'
-                  : 'This archive sample has a bundled demo result. Run restore, then drag the Compare handle to inspect it.'}
+                  ? 'The restored frame is live. Drag the Compare handle to inspect it.'
+                  : 'This archive sample has a bundled restored frame. Run restore to show it.'}
               </Callout>
             ) : (
-              <Callout tone="warn">
-                Model placeholder. This photo has no restore result yet. Only the bundled archive
-                sample has a demo frame.
+              <Callout tone="info">
+                {aiConnected
+                  ? 'AI plans the repair from your photo. If your provider has an image model, AI restores it; otherwise the same settings run on this PC.'
+                  : 'AI is offline, so restore runs on this PC with the settings below: levels, dust cleanup, denoise, and sharpening.'}
               </Callout>
             )}
 
-            <Section title="Repair" aside="Placeholder parameters">
+            <Section title="Repair" aside={aiConnected ? 'AI guided' : 'On-device'}>
               <RangeControl
                 label="Scratch and crease repair"
                 value={settings.restore.scratches}
@@ -428,7 +449,7 @@ export function Inspector({
               />
               <Toggle
                 label="Colorize"
-                description="Add natural color to black-and-white prints. Not connected yet."
+                description="Warm faded black-and-white prints toward natural tones."
                 checked={settings.restore.colorize}
                 onChange={(checked) =>
                   onSettingsChange('restore', { ...settings.restore, colorize: checked })
@@ -448,7 +469,8 @@ export function Inspector({
               </div>
             ) : (
               <p className="action-hint">
-                Scratch repair, face recovery, deblur, and colorize are placeholder controls.
+                Scratch cleanup, fade correction, denoise, face recovery, deblur, and colorize all
+                change the result. Use Compare to inspect before and after.
               </p>
             )}
           </>
@@ -456,10 +478,11 @@ export function Inspector({
 
         {tool === 'upscale' ? (
           <>
-            <InspectorHead tool="upscale" statusTone="placeholder" statusLabel="Preview resize" />
+            <InspectorHead tool="upscale" statusTone={aiConnected ? 'ai' : 'local'} statusLabel={aiConnected ? 'AI guided upscale' : 'Local upscale'} />
             <Callout tone="info">
-              The 4K export resize is real and runs on this PC. AI detail reconstruction is a
-              placeholder.
+              {aiConnected
+                ? 'AI picks detail and noise settings from your photo. The 4K render runs on this PC.'
+                : 'AI is offline, so upscale runs on this PC with the settings below.'}
             </Callout>
 
             <div className="resolution-card">
@@ -475,7 +498,7 @@ export function Inspector({
               <span className="res-badge">{edits.upscaled ? 'Ready' : '4K'}</span>
             </div>
 
-            <Section title="Detail model" aside="Placeholder parameters">
+            <Section title="Detail settings" aside={aiConnected ? 'AI guided' : 'On-device'}>
               <RangeControl
                 label="Detail recovery"
                 value={settings.upscale.detail}
@@ -494,7 +517,7 @@ export function Inspector({
               />
               <Toggle
                 label="Recover faces"
-                description="Add definition to eyes, hair, and skin. Model placeholder."
+                description="Add definition to eyes, hair, and skin."
                 checked={settings.upscale.faceEnhance}
                 onChange={(checked) =>
                   onSettingsChange('upscale', { ...settings.upscale, faceEnhance: checked })
@@ -504,16 +527,16 @@ export function Inspector({
 
             <button type="button" className="btn btn-primary btn-wide" onClick={() => onRun('upscale')}>
               <Maximize2 size={16} aria-hidden="true" />
-              {edits.upscaled ? 'Refresh 4K preview' : 'Upscale to 4K'}
+              {edits.upscaled ? 'Upscale again' : 'Upscale to 4K'}
             </button>
             {edits.upscaled ? (
               <Callout tone="ok">
-                4K preview is ready. Export at 4K to save {fourK.width} × {fourK.height} px.
+                Upscaled result is ready at {photo.width} × {photo.height} px. Export to save it.
               </Callout>
             ) : (
               <p className="action-hint">
-                Export uses high-quality interpolation now. The detail model slot stays empty until
-                you connect one.
+                The 4K render uses high-quality interpolation, noise control, and detail sharpening.
+                The result becomes the new working frame.
               </p>
             )}
           </>
@@ -521,10 +544,11 @@ export function Inspector({
 
         {tool === 'background' ? (
           <>
-            <InspectorHead tool="background" statusTone="placeholder" statusLabel="Model placeholder" />
-            <Callout tone="warn">
-              Background removal and edge refinement do not run yet. The scene stays unchanged
-              until a model is connected.
+            <InspectorHead tool="background" statusTone={aiConnected ? 'ai' : 'local'} statusLabel={aiConnected ? 'AI background' : 'Local background'} />
+            <Callout tone="info">
+              {aiConnected
+                ? 'AI picks the backdrop and prompts your provider image model. Without an image model, the same backdrop runs on this PC.'
+                : 'AI is offline, so the subject cutout and backdrop composite run on this PC.'}
             </Callout>
 
             <Section title="Scene" aside={`${BACKGROUND_PRESETS.length} presets`}>
@@ -559,7 +583,7 @@ export function Inspector({
               </div>
             </Section>
 
-            <Section title="Composite" aside="Placeholder parameters">
+            <Section title="Composite" aside={aiConnected ? 'AI guided' : 'On-device'}>
               <RangeControl
                 label="Edge feather"
                 value={settings.background.feather}
@@ -586,6 +610,9 @@ export function Inspector({
               <ImageIcon size={16} aria-hidden="true" />
               Replace background
             </button>
+            <p className="action-hint">
+              Pick a scene above, then run. Use Compare to inspect the subject and edges.
+            </p>
           </>
         ) : null}
 

@@ -5,8 +5,13 @@ export type BackgroundPresetId = 'original' | 'sand' | 'olive' | 'clay' | 'dusk'
 export interface ToneSettings {
   exposure: number;
   contrast: number;
+  highlights: number;
+  shadows: number;
   warmth: number;
+  tint: number;
   vibrance: number;
+  fade: number;
+  vignette: number;
   sharpen: number;
 }
 
@@ -26,6 +31,8 @@ export interface Photo {
   subtitle: string;
   src: string;
   restoredSrc?: string;
+  /** Result image from an AI image model or a local tool render. */
+  aiSrc?: string;
   width: number;
   height: number;
   kind: PhotoKind;

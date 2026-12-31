@@ -59,7 +59,11 @@ const STATUS_BY_CODE: Record<string, number> = {
   unreachable: 503,
   provider_error: 502,
   bad_response: 502,
+  no_image_model: 422,
 };
+
+// Requests can carry downscaled photos for vision plans and image edits.
+const PHOTO_BODY_LIMIT = 16 * 1024 * 1024;
 
 function installAiRoutes(host: MiddlewareHost) {
   host.use('/api/ai/settings', (req, res) => {
@@ -110,14 +114,15 @@ function installAiRoutes(host: MiddlewareHost) {
     }
     void (async () => {
       try {
-        const body = await readJsonBody(req);
+        const body = await readJsonBody(req, PHOTO_BODY_LIMIT);
         const prompt = typeof body.prompt === 'string' ? body.prompt : '';
         const current =
           body.current && typeof body.current === 'object' && !Array.isArray(body.current)
             ? body.current
             : {};
+        const image = typeof body.image === 'string' ? body.image : '';
         const result = await llm.generateEdit(
-          { prompt, current },
+          { prompt, current, image },
           aiStore.resolveEnv(aiSettingsFile),
         );
         const status = result.ok ? 200 : STATUS_BY_CODE[String(result.code)] || 502;
@@ -130,6 +135,63 @@ function installAiRoutes(host: MiddlewareHost) {
           error: tooLarge
             ? 'The request is too large.'
             : 'The edit request could not be read. Send a JSON body with a prompt.',
+        });
+      }
+    })();
+  });
+
+  const sendAiResult = (res: ServerResponse, result: { ok?: boolean; code?: string }) => {
+    const status = result.ok ? 200 : STATUS_BY_CODE[String(result.code)] || 502;
+    sendJson(res, status, result);
+  };
+
+  host.use('/api/ai/plan', (req, res) => {
+    if (req.method !== 'POST') {
+      sendJson(res, 405, { ok: false, code: 'bad_request', error: 'Method not allowed.' });
+      return;
+    }
+    void (async () => {
+      try {
+        const body = await readJsonBody(req, PHOTO_BODY_LIMIT);
+        const result: { ok?: boolean; code?: string } = await llm.planTool(
+          body,
+          aiStore.resolveEnv(aiSettingsFile),
+        );
+        sendAiResult(res, result);
+      } catch (error) {
+        const tooLarge = error instanceof Error && error.message === 'too_large';
+        sendJson(res, tooLarge ? 413 : 400, {
+          ok: false,
+          code: 'bad_request',
+          error: tooLarge
+            ? 'The request is too large.'
+            : 'The AI plan request could not be read.',
+        });
+      }
+    })();
+  });
+
+  host.use('/api/ai/image', (req, res) => {
+    if (req.method !== 'POST') {
+      sendJson(res, 405, { ok: false, code: 'bad_request', error: 'Method not allowed.' });
+      return;
+    }
+    void (async () => {
+      try {
+        const body = await readJsonBody(req, PHOTO_BODY_LIMIT);
+        const result: { ok?: boolean; code?: string } = await llm.generateImage(
+          body,
+          aiStore.resolveEnv(aiSettingsFile),
+        );
+        sendAiResult(res, result);
+      } catch (error) {
+        const tooLarge = error instanceof Error && error.message === 'too_large';
+        sendJson(res, tooLarge ? 413 : 400, {
+          ok: false,
+          code: 'bad_request',
+          error: tooLarge
+            ? 'The request is too large.'
+            : 'The AI image request could not be read.',
         });
       }
     })();

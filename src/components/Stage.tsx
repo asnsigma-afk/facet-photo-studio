@@ -17,7 +17,7 @@ import {
   Upload,
 } from 'lucide-react';
 import type { JobState, Photo } from '../types';
-import { buildCssFilter, targetDimensions } from '../lib/image';
+import { buildCssFilter, overlaySettings, resultSource, targetDimensions } from '../lib/image';
 
 const ZOOM_STEPS = [0.75, 0.85, 1, 1.15, 1.3, 1.5];
 const MIN_SPLIT = 3;
@@ -33,10 +33,6 @@ interface StageProps {
   onDropFiles: (files: File[]) => void;
 }
 
-function afterSource(photo: Photo): string {
-  return photo.edits.restored && photo.restoredSrc ? photo.restoredSrc : photo.src;
-}
-
 interface FilmItemProps {
   item: Photo;
   active: boolean;
@@ -46,7 +42,7 @@ interface FilmItemProps {
 
 /** Only the filmstrip item whose photo changed re-renders during slider drags. */
 const FilmItem = memo(function FilmItem({ item, active, index, onSelect }: FilmItemProps) {
-  const thumb = item.edits.restored && item.restoredSrc ? item.restoredSrc : item.src;
+  const thumb = resultSource(item, true);
   return (
     <button
       type="button"
@@ -90,8 +86,9 @@ export function Stage({
     0,
   );
 
-  const after = afterSource(photo);
+  const after = resultSource(photo, true);
   const colorFilter = buildCssFilter(photo.edits);
+  const overlay = overlaySettings(photo.edits);
   const sharpenWeight = (photo.edits.sharpen / 100) * 0.55;
   const sharpenUrl = sharpenWeight > 0.001 ? ' url(#facet-sharpen)' : '';
   const afterFilter = colorFilter === 'none' && !sharpenUrl ? 'none' : `${colorFilter}${sharpenUrl}`;
@@ -262,6 +259,37 @@ export function Stage({
               style={{ filter: afterFilter }}
               draggable={false}
             />
+
+            {overlay.fadeAlpha > 0.001 ? (
+              <div
+                className="photo-overlay fade"
+                aria-hidden="true"
+                style={{ background: `rgba(255, 246, 232, ${overlay.fadeAlpha.toFixed(4)})` }}
+              />
+            ) : null}
+            {overlay.tintAlpha > 0.001 ? (
+              <div
+                className="photo-overlay tint"
+                aria-hidden="true"
+                style={{
+                  background: overlay.tintColor.replace('rgb', 'rgba').replace(
+                    ')',
+                    `, ${overlay.tintAlpha.toFixed(4)})`,
+                  ),
+                }}
+              />
+            ) : null}
+            {overlay.vignetteAlpha > 0.001 ? (
+              <div
+                className="photo-overlay vignette"
+                aria-hidden="true"
+                style={{
+                  background: `radial-gradient(circle at center, rgba(0,0,0,0) 38%, rgba(0,0,0,${(
+                    overlay.vignetteAlpha * 0.35
+                  ).toFixed(4)}) 68%, rgba(0,0,0,${overlay.vignetteAlpha.toFixed(4)}) 100%)`,
+                }}
+              />
+            ) : null}
 
             {compare ? (
               <>

@@ -14,6 +14,8 @@ export interface AiStatus {
 export interface AiEditPayload {
   prompt: string;
   current: ToneSettings;
+  /** A small JPEG copy of the photo for vision models. Optional. */
+  image?: string;
 }
 
 export interface AiEditResult {
@@ -28,9 +30,50 @@ export interface AiEditResult {
   applied?: boolean;
 }
 
+export interface AiPlanPayload {
+  tool: string;
+  prompt?: string;
+  image?: string;
+  images?: string[];
+  current?: Partial<ToneSettings>;
+  settings?: Record<string, unknown>;
+}
+
+export interface AiPlanResult {
+  ok: boolean;
+  tool?: string;
+  title?: string;
+  reply?: string;
+  adjustments?: ToneSettings;
+  settings?: Record<string, unknown>;
+  imagePrompt?: string;
+  model?: string;
+  code?: string;
+  error?: string;
+  missing?: string[];
+}
+
+export interface AiImagePayload {
+  prompt: string;
+  images: string[];
+  width?: number;
+  height?: number;
+}
+
+export interface AiImageResult {
+  ok: boolean;
+  image?: string;
+  model?: string;
+  code?: string;
+  error?: string;
+  imageModelRequired?: boolean;
+  missing?: string[];
+}
+
 export interface AiSettings {
   baseUrl: string;
   model: string;
+  imageModel: string;
   hasKey: boolean;
   keyHint: string | null;
   keySource: 'saved' | 'env' | 'none';
@@ -42,6 +85,7 @@ export interface AiSettingsInput {
   baseUrl: string;
   apiKey?: string;
   model?: string;
+  imageModel?: string;
   clearKey?: boolean;
 }
 
@@ -55,6 +99,7 @@ export interface AiSettingsResult {
 export const AI_SETTINGS_EMPTY: AiSettings = {
   baseUrl: '',
   model: '',
+  imageModel: '',
   hasKey: false,
   keyHint: null,
   keySource: 'none',
@@ -187,6 +232,31 @@ export async function clearAiSettings(): Promise<AiSettingsResult> {
   }
 }
 
+async function postAiJson<T extends { ok: boolean }>(
+  url: string,
+  payload: unknown,
+  timeoutMs: number,
+  fallbackError: string,
+): Promise<T> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+    const data = await readJsonResponse(response);
+    if (data && typeof data.ok === 'boolean') return data as unknown as T;
+    return { ok: false, code: 'unreachable', error: fallbackError } as unknown as T;
+  } catch {
+    return { ok: false, code: 'unreachable', error: fallbackError } as unknown as T;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 export async function generateAiEdit(payload: AiEditPayload): Promise<AiEditResult> {
   if (window.facet?.ai) {
     try {
@@ -199,30 +269,50 @@ export async function generateAiEdit(payload: AiEditPayload): Promise<AiEditResu
       };
     }
   }
+  return postAiJson<AiEditResult>(
+    '/api/ai/edit',
+    payload,
+    55000,
+    'The AI service did not answer. Local editing still works.',
+  );
+}
 
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 50000);
-  try {
-    const response = await fetch('/api/ai/edit', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify(payload),
-      signal: controller.signal,
-    });
-    const data = await readJsonResponse(response);
-    if (data && typeof data.ok === 'boolean') return data as unknown as AiEditResult;
-    return {
-      ok: false,
-      code: 'unreachable',
-      error: 'The AI bridge is not available. Local editing still works.',
-    };
-  } catch {
-    return {
-      ok: false,
-      code: 'unreachable',
-      error: 'The AI service did not answer. Local editing still works.',
-    };
-  } finally {
-    window.clearTimeout(timer);
+export async function generateAiPlan(payload: AiPlanPayload): Promise<AiPlanResult> {
+  if (window.facet?.ai) {
+    try {
+      return await window.facet.ai.plan(payload);
+    } catch {
+      return {
+        ok: false,
+        code: 'unreachable',
+        error: 'The AI service could not be reached. Local processing still works.',
+      };
+    }
   }
+  return postAiJson<AiPlanResult>(
+    '/api/ai/plan',
+    payload,
+    55000,
+    'The AI service did not answer. Local processing still works.',
+  );
+}
+
+export async function generateAiImage(payload: AiImagePayload): Promise<AiImageResult> {
+  if (window.facet?.ai) {
+    try {
+      return await window.facet.ai.image(payload);
+    } catch {
+      return {
+        ok: false,
+        code: 'unreachable',
+        error: 'The AI image service could not be reached.',
+      };
+    }
+  }
+  return postAiJson<AiImageResult>(
+    '/api/ai/image',
+    payload,
+    160000,
+    'The AI image service did not answer.',
+  );
 }

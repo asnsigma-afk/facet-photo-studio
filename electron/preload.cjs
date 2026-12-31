@@ -6,6 +6,8 @@ contextBridge.exposeInMainWorld('facet', {
   ai: {
     status: () => ipcRenderer.invoke('facet:ai-status'),
     edit: (payload) => ipcRenderer.invoke('facet:ai-edit', payload),
+    plan: (payload) => ipcRenderer.invoke('facet:ai-plan', payload),
+    image: (payload) => ipcRenderer.invoke('facet:ai-image', payload),
     settings: () => ipcRenderer.invoke('facet:ai-settings-get'),
     saveSettings: (input) => ipcRenderer.invoke('facet:ai-settings-save', input),
     clearSettings: () => ipcRenderer.invoke('facet:ai-settings-clear'),

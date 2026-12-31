@@ -15,8 +15,13 @@ export function neutralEdits(): Edits {
   return {
     exposure: 0,
     contrast: 0,
+    highlights: 0,
+    shadows: 0,
     warmth: 0,
+    tint: 0,
     vibrance: 0,
+    fade: 0,
+    vignette: 0,
     sharpen: 0,
     restored: false,
     enhanced: false,
@@ -159,42 +164,108 @@ export const LOOK_PRESETS: LookPreset[] = [
     name: 'Natural',
     note: 'True to the capture',
     swatch: 'linear-gradient(135deg, #6f7461 0%, #d8c7a8 55%, #5a4b3f 100%)',
-    edits: { exposure: 0, contrast: 0, warmth: 0, vibrance: 0, sharpen: 8 },
+    edits: {
+      exposure: 0,
+      contrast: 0,
+      highlights: 0,
+      shadows: 0,
+      warmth: 0,
+      tint: 0,
+      vibrance: 0,
+      fade: 0,
+      vignette: 0,
+      sharpen: 8,
+    },
   },
   {
     id: 'golden',
     name: 'Golden hour',
     note: 'Warm, open light',
     swatch: 'linear-gradient(135deg, #8a542a 0%, #f2b35e 55%, #5e3a36 100%)',
-    edits: { exposure: 4, contrast: 8, warmth: 18, vibrance: 12, sharpen: 10 },
+    edits: {
+      exposure: 4,
+      contrast: 8,
+      highlights: 5,
+      shadows: 8,
+      warmth: 18,
+      tint: 3,
+      vibrance: 12,
+      fade: 5,
+      vignette: 8,
+      sharpen: 10,
+    },
   },
   {
     id: 'soft',
     name: 'Soft portrait',
     note: 'Gentle contrast, quiet color',
     swatch: 'linear-gradient(135deg, #b99a8a 0%, #f0d3c0 55%, #78635e 100%)',
-    edits: { exposure: 5, contrast: -8, warmth: 7, vibrance: -4, sharpen: 0 },
+    edits: {
+      exposure: 5,
+      contrast: -8,
+      highlights: -6,
+      shadows: 10,
+      warmth: 7,
+      tint: 2,
+      vibrance: -4,
+      fade: 8,
+      vignette: 6,
+      sharpen: 0,
+    },
   },
   {
     id: 'moody',
     name: 'Moody film',
     note: 'Deep shadows, cool cast',
     swatch: 'linear-gradient(135deg, #1d2a2f 0%, #53636a 55%, #2c2522 100%)',
-    edits: { exposure: -6, contrast: 18, warmth: -8, vibrance: -10, sharpen: 12 },
+    edits: {
+      exposure: -6,
+      contrast: 18,
+      highlights: -8,
+      shadows: -10,
+      warmth: -8,
+      tint: -3,
+      vibrance: -10,
+      fade: 4,
+      vignette: 24,
+      sharpen: 12,
+    },
   },
   {
     id: 'mono',
     name: 'Clean mono',
     note: 'Neutral black and white',
     swatch: 'linear-gradient(135deg, #1c1c1c 0%, #c9c9c4 55%, #3a3a38 100%)',
-    edits: { exposure: 2, contrast: 14, warmth: 0, vibrance: -100, sharpen: 12 },
+    edits: {
+      exposure: 2,
+      contrast: 14,
+      highlights: 4,
+      shadows: 0,
+      warmth: 0,
+      tint: 0,
+      vibrance: -100,
+      fade: 0,
+      vignette: 10,
+      sharpen: 12,
+    },
   },
   {
     id: 'crisp',
     name: 'Studio crisp',
     note: 'Clean contrast and detail',
     swatch: 'linear-gradient(135deg, #273a45 0%, #b8c8d2 55%, #4d5860 100%)',
-    edits: { exposure: 2, contrast: 10, warmth: -2, vibrance: 6, sharpen: 26 },
+    edits: {
+      exposure: 2,
+      contrast: 10,
+      highlights: 4,
+      shadows: -2,
+      warmth: -2,
+      tint: 0,
+      vibrance: 6,
+      fade: 0,
+      vignette: 4,
+      sharpen: 26,
+    },
   },
 ];
 
@@ -204,6 +275,8 @@ export interface BackgroundPreset {
   note: string;
   image?: string;
   color?: string;
+  /** Three gradient stops used by the canvas compositor. */
+  stops?: [string, string, string];
 }
 
 export const BACKGROUND_PRESETS: BackgroundPreset[] = [
@@ -223,26 +296,34 @@ export const BACKGROUND_PRESETS: BackgroundPreset[] = [
     label: 'Deep olive',
     note: 'Quiet, painterly green',
     color: 'radial-gradient(circle at 35% 28%, #5a6450 0%, #343d2e 58%, #1d241a 100%)',
+    stops: ['#5a6450', '#343d2e', '#1d241a'],
   },
   {
     id: 'clay',
     label: 'Fired clay',
     note: 'Soft terracotta sweep',
     color: 'radial-gradient(circle at 50% 34%, #b8755b 0%, #8d5341 62%, #5f352a 100%)',
+    stops: ['#b8755b', '#8d5341', '#5f352a'],
   },
   {
     id: 'dusk',
     label: 'Blue hour',
     note: 'Cool twilight gradient',
     color: 'linear-gradient(160deg, #7085a4 0%, #33435f 55%, #1a2236 100%)',
+    stops: ['#7085a4', '#33435f', '#1a2236'],
   },
 ];
 
-export const ENHANCE_PRESET = {
+export const ENHANCE_PRESET: ToneSettings = {
   exposure: 4,
   contrast: 10,
+  highlights: -4,
+  shadows: 6,
   warmth: 3,
+  tint: 0,
   vibrance: 12,
+  fade: 0,
+  vignette: 4,
   sharpen: 28,
 };
 
