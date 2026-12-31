@@ -17,7 +17,7 @@ jobs:
           gzip -dc /tmp/patch.gz > /tmp/facet.patch
           git apply --binary --whitespace=nowarn /tmp/facet.patch
           git rm -f public/samples/elias-restored.jpg .github/workflows/facet-sync.yml .sync/go
-      - name: Commit and push main
+      - name: Commit and push result branch
         run: |
           set -euo pipefail
           git config user.name "facet-sync"
@@ -26,4 +26,4 @@ jobs:
           git commit -m "Release v2.2.0: full AI toolkit, phone relay, and manual frame tools"
           TREE=$(git rev-parse HEAD^{tree})
           echo "tree=$TREE"
-          git push origin HEAD:main
+          git push origin HEAD:facet-sync-result
